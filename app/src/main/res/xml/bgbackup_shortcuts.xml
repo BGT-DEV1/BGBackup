@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="bgbackup_messages"
+        android:enabled="true"
+        android:icon="@drawable/bgbackup_icon"
+        android:shortcutShortLabel="@string/sms_backup_shortcut_label"
+        android:shortcutLongLabel="@string/sms_backup_shortcut_long_label">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.boygenius.backup"
+            android:targetClass="com.nutomic.syncthingandroid.settings.SettingsActivity">
+            <extra
+                android:name="com.nutomic.syncthingandroid.settings.EXTRA_START_DESTINATION"
+                android:value="SmsBackup" />
+        </intent>
+    </shortcut>
+</shortcuts>
