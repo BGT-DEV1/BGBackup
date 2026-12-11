@@ -1,7 +1,7 @@
 name: BGBackup APK
 on:
   push:
-    branches: [main, bgbackup-development]
+    branches: [main, bgbackup-development, sms-mms-integration]
   workflow_dispatch:
 permissions:
   contents: write
