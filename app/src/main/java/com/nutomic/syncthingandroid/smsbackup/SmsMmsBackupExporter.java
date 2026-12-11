@@ -116,7 +116,10 @@ public final class SmsMmsBackupExporter {
         }
 
         File zip = getBackupZipFile();
-        File stagedZip = new File(folder, ".sms_mms_backup.zip.tmp");
+        // Stage outside the synced tree so Syncthing only sees completed archives.
+        File stageFolder = context.getExternalCacheDir();
+        if (stageFolder == null) stageFolder = folder;
+        File stagedZip = new File(stageFolder, ".sms_mms_backup.zip.tmp");
         File tempXml = new File(context.getCacheDir(), SmsBackupConstants.XML_ENTRY_NAME);
         try {
             new File(folder, ".nomedia").createNewFile();
