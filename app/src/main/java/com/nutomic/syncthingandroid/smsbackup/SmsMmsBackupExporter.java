@@ -116,10 +116,9 @@ public final class SmsMmsBackupExporter {
         }
 
         File zip = getBackupZipFile();
-        // Stage outside the synced tree so Syncthing only sees completed archives.
-        File stageFolder = context.getExternalCacheDir();
-        if (stageFolder == null) stageFolder = folder;
-        File stagedZip = new File(stageFolder, ".sms_mms_backup.zip.tmp");
+        // Stage on the same filesystem for atomic replacement.
+        File stageFolder = folder;
+        File stagedZip = new File(stageFolder, ".syncthing.sms_mms_backup.zip.tmp");
         File tempXml = new File(context.getCacheDir(), SmsBackupConstants.XML_ENTRY_NAME);
         try {
             new File(folder, ".nomedia").createNewFile();
@@ -146,10 +145,10 @@ public final class SmsMmsBackupExporter {
             Log.e(TAG, "export: failed to read messages or write XML", e);
             tempXml.delete();
             return Result.failure("Failed to read messages: " + e.getMessage());
-        } catch (SecurityException e) {
-            Log.e(TAG, "export: READ_SMS permission was revoked", e);
+        } catch (RuntimeException e) {
+            Log.e(TAG, "export: message provider or XML error", e);
             tempXml.delete();
-            return Result.failure("READ_SMS permission was revoked: " + e.getMessage());
+            return Result.failure("Message export failed: " + e.getMessage());
         }
 
         // Build a fresh archive first. Never delete the last good backup on failure.
