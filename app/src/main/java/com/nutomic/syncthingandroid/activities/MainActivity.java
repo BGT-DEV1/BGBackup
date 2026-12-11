@@ -73,6 +73,135 @@ public class MainActivity extends SyncthingActivity
 
     private static final String TAG = "MainActivity";
 
+    private TextView guardianStatus, guardianLast, guardianBytes;
+    private Button guardianBackup;
+    private boolean guardianBusy;
+    private long guardianSequence = -1;
+    private static final int ACID = 0xff81ff00;
+    private static final String BACKUP_PEER = "AZ4MMD5-K5WSI6M-6M4HIBC-PWIPVES-EMH66OE-ST33ZFA-GYR72YB-TMIWDQ6";
+
+    private TextView guardianText(android.widget.LinearLayout parent, String value, int size, int color) {
+        TextView t = new TextView(this);
+        t.setText(value);
+        t.setTextSize(size);
+        t.setTextColor(color);
+        t.setGravity(android.view.Gravity.CENTER);
+        t.setPadding(0, 12, 0, 12);
+        parent.addView(t, new android.widget.LinearLayout.LayoutParams(-1, -2));
+        return t;
+    }
+
+    private void showGuardian() {
+        android.widget.ScrollView scroll = new android.widget.ScrollView(this);
+        scroll.setBackgroundColor(android.graphics.Color.BLACK);
+        scroll.setFillViewport(true);
+        android.widget.LinearLayout panel = new android.widget.LinearLayout(this);
+        panel.setOrientation(android.widget.LinearLayout.VERTICAL);
+        panel.setGravity(android.view.Gravity.CENTER);
+        int pad = (int)(24 * getResources().getDisplayMetrics().density);
+        panel.setPadding(pad, pad, pad, pad);
+        scroll.addView(panel);
+        guardianText(panel, "BOY GENIUS BACKUP", 23, ACID);
+        android.widget.ImageView atom = new android.widget.ImageView(this);
+        atom.setImageResource(R.drawable.bgbackup_icon);
+        int iconSize = (int)(160 * getResources().getDisplayMetrics().density);
+        panel.addView(atom, new android.widget.LinearLayout.LayoutParams(iconSize, iconSize));
+        guardianStatus = guardianText(panel, "Starting backup service…", 22, ACID);
+        guardianText(panel, "LAST BACKUP", 13, 0xffaaaaaa);
+        guardianLast = guardianText(panel, "Not yet verified", 18, -1);
+        guardianText(panel, "DATA PROTECTED", 13, 0xffaaaaaa);
+        guardianBytes = guardianText(panel, "Unknown", 30, ACID);
+        guardianBackup = new Button(this);
+        guardianBackup.setText("BACKUP NOW");
+        guardianBackup.setTextColor(0xff000000);
+        guardianBackup.setBackgroundTintList(android.content.res.ColorStateList.valueOf(ACID));
+        guardianBackup.setEnabled(false);
+        panel.addView(guardianBackup, new android.widget.LinearLayout.LayoutParams(-1, -2));
+        guardianBackup.setOnClickListener(v -> {
+            RestApi api = getApi();
+            if (api != null && api.isConfigLoaded()) {
+                api.rescanAll();
+                guardianStatus.setText("Backup scan requested");
+            }
+        });
+        guardianText(panel, "Continuous backup • Send only", 13, 0xffaaaaaa);
+        guardianText(panel, "Device ID (tap to copy)", 13, ACID).setOnClickListener(v -> {
+            String id = mPreferences.getString(Constants.PREF_LOCAL_DEVICE_ID, "");
+            if (!id.isEmpty()) {
+                android.content.ClipboardManager clipboard = (android.content.ClipboardManager)getSystemService(CLIPBOARD_SERVICE);
+                clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Device ID", id));
+                Toast.makeText(this, "Device ID copied", Toast.LENGTH_SHORT).show();
+            }
+        });
+        guardianLast.setText(mPreferences.getString("bg_last_backup", "Not yet verified"));
+        guardianBytes.setText(mPreferences.getString("bg_protected_bytes", "Unknown"));
+        addContentView(scroll, new android.view.ViewGroup.LayoutParams(-1, -1));
+        scroll.setClickable(true);
+        mDrawerLayout.setDrawerLockMode(DrawerLayout.LOCK_MODE_LOCKED_CLOSED);
+    }
+
+    private void refreshGuardian() {
+        if (guardianStatus == null || guardianBusy) return;
+        RestApi api = getApi();
+        boolean ready = api != null && api.isConfigLoaded()
+                && mSyncthingServiceState == SyncthingService.State.ACTIVE;
+        guardianBackup.setEnabled(ready);
+        if (!ready) {
+            guardianStatus.setText("Backup service unavailable");
+            return;
+        }
+        if (!api.getRemoteDeviceStatus(BACKUP_PEER).connected) {
+            guardianStatus.setText("Waiting for server");
+            return;
+        }
+        com.nutomic.syncthingandroid.model.FolderStatus folder = api.getFolderStatus("Backup").getKey();
+        if (folder.stateChanged.isEmpty() || !"idle".equals(folder.state)) {
+            guardianStatus.setText("Scanning or synchronizing");
+            return;
+        }
+        if (folder.errors > 0 || !folder.error.isEmpty() || !folder.invalid.isEmpty()) {
+            guardianStatus.setText("Backup needs attention");
+            return;
+        }
+        guardianBusy = true;
+        new com.nutomic.syncthingandroid.http.GetRequest(this, api.getUrl(),
+            com.nutomic.syncthingandroid.http.GetRequest.URI_DB_COMPLETION, api.getApiKey(),
+            com.google.common.collect.ImmutableMap.of("folder", "Backup", "device", BACKUP_PEER),
+            result -> {
+                guardianBusy = false;
+                try {
+                    org.json.JSONObject data = new org.json.JSONObject(result);
+                    long total = data.optLong("globalBytes", -1);
+                    long need = data.optLong("needBytes", -1);
+                    if (total < 0 || need < 0 || !data.has("needItems") || !data.has("needDeletes")
+                        || !api.getRemoteDeviceStatus(BACKUP_PEER).connected) {
+                        guardianStatus.setText("Awaiting backup confirmation");
+                        return;
+                    }
+                    String bytes = android.text.format.Formatter.formatFileSize(this, Math.max(0, total - need));
+                    guardianBytes.setText(bytes);
+                    if (data.optDouble("completion", -1) >= 100 && need == 0
+                        && data.optLong("needItems", -1) == 0 && data.optLong("needDeletes", -1) == 0) {
+                        guardianStatus.setText("Backup up to date");
+                        if (guardianSequence != folder.sequence || !bytes.equals(mPreferences.getString("bg_protected_bytes", ""))) {
+                            guardianSequence = folder.sequence;
+                            String date = java.text.DateFormat.getDateTimeInstance().format(new Date());
+                            guardianLast.setText(date);
+                            mPreferences.edit().putString("bg_last_backup", date).putString("bg_protected_bytes", bytes).apply();
+                        }
+                    } else {
+                        guardianStatus.setText("Synchronizing");
+                    }
+                } catch (Exception e) {
+                    guardianStatus.setText("Backup status unavailable");
+                }
+            }, error -> {
+                guardianBusy = false;
+                guardianStatus.setText("Awaiting backup confirmation");
+            });
+    }
+
+
     private Boolean ENABLE_VERBOSE_LOG = false;
 
     private static final int FOLDER_FRAGMENT_ID = 0;
@@ -265,6 +394,7 @@ public class MainActivity extends SyncthingActivity
 
         // Register OnBackPressedCallback
         getOnBackPressedDispatcher().addCallback(this, mBackPressedCallback);
+        showGuardian();
     }
     
     
@@ -609,6 +739,7 @@ public class MainActivity extends SyncthingActivity
 
     // The timer is periodically triggering while the user is looking at the UI.
     private void onTimerEvent() {
+        refreshGuardian();
         updateTotalSyncProgressBar();
     }
 
