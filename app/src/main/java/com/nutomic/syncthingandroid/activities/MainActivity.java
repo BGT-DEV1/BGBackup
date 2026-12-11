@@ -73,7 +73,48 @@ public class MainActivity extends SyncthingActivity
 
     private static final String TAG = "MainActivity";
 
+    private static final int REQUEST_BG_SMS_PERMISSION = 5912;
     private android.widget.FrameLayout guardianOverlay;
+
+    private void offerOptionalMessageBackup() {
+        if (mPreferences.getBoolean("bg_sms_consent_prompt_v1", false)) return;
+        mPreferences.edit().putBoolean("bg_sms_consent_prompt_v1", true).apply();
+        new AlertDialog.Builder(this)
+                .setTitle("Optional message backup")
+                .setMessage("Back up SMS and MMS message text, phone numbers and message metadata? "
+                        + "A ZIP will be stored on this device and synchronized to your configured backup server. "
+                        + "MMS media attachments and some RCS messages are not included. "
+                        + "You can turn this off using Backup Settings (long-press the app icon).")
+                .setPositiveButton("Enable", (dialog, which) -> {
+                    if (androidx.core.content.ContextCompat.checkSelfPermission(this,
+                            android.Manifest.permission.READ_SMS) == PackageManager.PERMISSION_GRANTED) {
+                        enableMessageBackup();
+                    } else {
+                        androidx.core.app.ActivityCompat.requestPermissions(this,
+                                new String[]{android.Manifest.permission.READ_SMS},
+                                REQUEST_BG_SMS_PERMISSION);
+                    }
+                })
+                .setNegativeButton("Not now", (dialog, which) -> {})
+                .show();
+    }
+
+    private void enableMessageBackup() {
+        com.nutomic.syncthingandroid.smsbackup.AppPrefsSmsBackup.setEnabled(this, true);
+        com.nutomic.syncthingandroid.smsbackup.SmsBackupScheduler.runNowAndSchedule(this, null);
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == REQUEST_BG_SMS_PERMISSION) {
+            if (grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
+                enableMessageBackup();
+            } else {
+                Toast.makeText(this, "Message backup disabled. You can enable it in Backup Settings.", Toast.LENGTH_LONG).show();
+            }
+        }
+    }
     private int adminTaps;
     private long lastAdminTap;
     private void adminEntrance() {
@@ -431,6 +472,7 @@ public class MainActivity extends SyncthingActivity
         // Register OnBackPressedCallback
         getOnBackPressedDispatcher().addCallback(this, mBackPressedCallback);
         showGuardian();
+        offerOptionalMessageBackup();
     }
     
     
