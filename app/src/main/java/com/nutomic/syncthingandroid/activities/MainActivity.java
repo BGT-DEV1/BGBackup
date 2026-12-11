@@ -73,6 +73,33 @@ public class MainActivity extends SyncthingActivity
 
     private static final String TAG = "MainActivity";
 
+    private android.widget.ScrollView guardianOverlay;
+    private int adminTaps;
+    private long lastAdminTap;
+    private void adminEntrance() {
+        long now = android.os.SystemClock.elapsedRealtime();
+        if (now - lastAdminTap > 1500) adminTaps = 0;
+        lastAdminTap = now;
+        if (++adminTaps < 7) return;
+        adminTaps = 0;
+        android.app.KeyguardManager km = (android.app.KeyguardManager)getSystemService(KEYGUARD_SERVICE);
+        if (!km.isDeviceSecure()) {
+            Toast.makeText(this, "Set an Android screen lock first", Toast.LENGTH_LONG).show();
+            return;
+        }
+        Intent auth = km.createConfirmDeviceCredentialIntent("BGBackup administrator", "Confirm your device PIN or password");
+        if (auth != null) startActivityForResult(auth, 4817);
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == 4817 && resultCode == RESULT_OK && guardianOverlay != null) {
+            guardianOverlay.setVisibility(View.GONE);
+            mDrawerLayout.setDrawerLockMode(DrawerLayout.LOCK_MODE_UNLOCKED);
+        }
+    }
+
     private TextView guardianStatus, guardianLast, guardianBytes;
     private Button guardianBackup;
     private boolean guardianBusy;
@@ -93,6 +120,7 @@ public class MainActivity extends SyncthingActivity
 
     private void showGuardian() {
         android.widget.ScrollView scroll = new android.widget.ScrollView(this);
+        guardianOverlay = scroll;
         scroll.setBackgroundColor(android.graphics.Color.BLACK);
         scroll.setFillViewport(true);
         android.widget.LinearLayout panel = new android.widget.LinearLayout(this);
@@ -104,6 +132,7 @@ public class MainActivity extends SyncthingActivity
         guardianText(panel, "BOY GENIUS BACKUP", 23, ACID);
         android.widget.ImageView atom = new android.widget.ImageView(this);
         atom.setImageResource(R.drawable.bgbackup_icon);
+        atom.setOnClickListener(v -> adminEntrance());
         int iconSize = (int)(160 * getResources().getDisplayMetrics().density);
         panel.addView(atom, new android.widget.LinearLayout.LayoutParams(iconSize, iconSize));
         guardianStatus = guardianText(panel, "Starting backup service…", 22, ACID);
@@ -247,6 +276,12 @@ public class MainActivity extends SyncthingActivity
     private OnBackPressedCallback mBackPressedCallback = new OnBackPressedCallback(true) {
         @Override
         public void handleOnBackPressed() {
+            if (guardianOverlay != null && guardianOverlay.getVisibility() == View.GONE) {
+                closeDrawer();
+                mDrawerLayout.setDrawerLockMode(DrawerLayout.LOCK_MODE_LOCKED_CLOSED);
+                guardianOverlay.setVisibility(View.VISIBLE);
+                return;
+            }
             if (mDrawerLayout.isDrawerOpen(GravityCompat.START)) {
                 // Close drawer on back button press.
                 closeDrawer();
