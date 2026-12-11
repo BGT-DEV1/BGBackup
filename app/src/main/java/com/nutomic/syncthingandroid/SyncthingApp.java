@@ -20,6 +20,17 @@ public class SyncthingApp extends Application {
     public void onCreate() {
         super.onCreate();
 
+        // Apply backup defaults once, including upgrades from earlier BGBackup builds.
+        android.content.SharedPreferences prefs = PreferenceManager.getDefaultSharedPreferences(this);
+        if (!prefs.getBoolean("bgbackup_run_defaults_v1", false)) {
+            prefs.edit()
+                    .putBoolean(com.nutomic.syncthingandroid.service.Constants.PREF_START_SERVICE_ON_BOOT, true)
+                    .putBoolean(com.nutomic.syncthingandroid.service.Constants.PREF_RUN_ON_WIFI, true)
+                    .putBoolean(com.nutomic.syncthingandroid.service.Constants.PREF_RUN_ON_MOBILE_DATA, true)
+                    .putBoolean("bgbackup_run_defaults_v1", true)
+                    .commit();
+        }
+
         DaggerDaggerComponent.builder()
                 .syncthingModule(new SyncthingModule(this))
                 .build()
