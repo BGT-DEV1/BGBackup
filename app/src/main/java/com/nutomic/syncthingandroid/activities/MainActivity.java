@@ -73,36 +73,18 @@ public class MainActivity extends SyncthingActivity
 
     private static final String TAG = "MainActivity";
 
-    private android.widget.ScrollView guardianOverlay;
+    private android.widget.FrameLayout guardianOverlay;
     private int adminTaps;
     private long lastAdminTap;
     private void adminEntrance() {
         long now = android.os.SystemClock.elapsedRealtime();
-        if (now - lastAdminTap > 1500) adminTaps = 0;
+        if (now - lastAdminTap > 2500) adminTaps = 0;
         lastAdminTap = now;
         if (++adminTaps < 13) return;
         adminTaps = 0;
         guardianOverlay.setVisibility(View.GONE);
         mDrawerLayout.setDrawerLockMode(DrawerLayout.LOCK_MODE_UNLOCKED);
-    }
-
-    @Override
-    public boolean dispatchTouchEvent(android.view.MotionEvent event) {
-        if (guardianOverlay != null && guardianOverlay.getVisibility() == View.VISIBLE
-                && event.getActionMasked() == android.view.MotionEvent.ACTION_UP) {
-            int[] location = new int[2];
-            guardianOverlay.getLocationOnScreen(location);
-            float edge = 64 * getResources().getDisplayMetrics().density;
-            float x = event.getRawX() - location[0];
-            float y = event.getRawY() - location[1];
-            if (x >= guardianOverlay.getWidth() - edge && x <= guardianOverlay.getWidth()
-                    && y >= 0 && y <= edge) {
-                adminEntrance();
-                return true;
-            }
-            adminTaps = 0;
-        }
-        return super.dispatchTouchEvent(event);
+        Toast.makeText(this, "Advanced settings", Toast.LENGTH_SHORT).show();
     }
 
     private TextView guardianStatus, guardianLast, guardianBytes;
@@ -125,7 +107,7 @@ public class MainActivity extends SyncthingActivity
 
     private void showGuardian() {
         android.widget.ScrollView scroll = new android.widget.ScrollView(this);
-        guardianOverlay = scroll;
+        guardianOverlay = new android.widget.FrameLayout(this);
         scroll.setBackgroundColor(android.graphics.Color.BLACK);
         scroll.setFillViewport(true);
         android.widget.LinearLayout panel = new android.widget.LinearLayout(this);
@@ -168,7 +150,22 @@ public class MainActivity extends SyncthingActivity
         });
         guardianLast.setText(mPreferences.getString("bg_last_backup", "Not yet verified"));
         guardianBytes.setText(mPreferences.getString("bg_protected_bytes", "Unknown"));
-        addContentView(scroll, new android.view.ViewGroup.LayoutParams(-1, -1));
+        guardianOverlay.addView(scroll, new android.widget.FrameLayout.LayoutParams(-1, -1));
+        View corner = new View(this);
+        int target = (int)(96 * getResources().getDisplayMetrics().density);
+        android.widget.FrameLayout.LayoutParams cornerParams =
+                new android.widget.FrameLayout.LayoutParams(target, target, android.view.Gravity.TOP | android.view.Gravity.RIGHT);
+        corner.setOnClickListener(v -> adminEntrance());
+        guardianOverlay.addView(corner, cornerParams);
+        androidx.core.view.ViewCompat.setOnApplyWindowInsetsListener(guardianOverlay, (v, insets) -> {
+            androidx.core.graphics.Insets bars = insets.getInsets(androidx.core.view.WindowInsetsCompat.Type.systemBars() | androidx.core.view.WindowInsetsCompat.Type.displayCutout());
+            cornerParams.topMargin = bars.top;
+            cornerParams.rightMargin = bars.right;
+            corner.setLayoutParams(cornerParams);
+            return insets;
+        });
+        addContentView(guardianOverlay, new android.view.ViewGroup.LayoutParams(-1, -1));
+        androidx.core.view.ViewCompat.requestApplyInsets(guardianOverlay);
         scroll.setClickable(true);
         mDrawerLayout.setDrawerLockMode(DrawerLayout.LOCK_MODE_LOCKED_CLOSED);
     }
