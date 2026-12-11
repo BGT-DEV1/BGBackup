@@ -35,4 +35,18 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "test-${GITHUB_RUN_ID}" app/build/outputs/apk/debug/*.apk --target "$GITHUB_SHA" --title "Boy Genius Backup test ${GITHUB_RUN_NUMBER}" --notes "Debug APK for testing." --prerelease
+          tag="test-${GITHUB_RUN_ID}"
+          for attempt in 1 2 3 4 5; do
+            if gh release view "$tag" >/dev/null 2>&1; then
+              gh release upload "$tag" app/build/outputs/apk/debug/*.apk --clobber && exit 0
+            else
+              gh release create "$tag" app/build/outputs/apk/debug/*.apk \
+                --target "$GITHUB_SHA" \
+                --title "Boy Genius Backup test ${GITHUB_RUN_NUMBER}" \
+                --notes "Debug APK for testing." --prerelease && exit 0
+            fi
+            echo "GitHub Releases API failed (attempt $attempt/5); retrying..."
+            sleep $((attempt * 10))
+          done
+          echo "::warning::GitHub release publishing failed; APK is available in workflow Artifacts."
+          exit 0
