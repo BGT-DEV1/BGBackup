@@ -4,7 +4,10 @@ import android.app.job.JobInfo;
 import android.app.job.JobScheduler;
 import android.content.ComponentName;
 import android.content.Context;
-import android.os.AsyncTask;
+import android.os.Handler;
+import android.os.Looper;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ExecutorService;
 import android.util.Log;
 
 /**
@@ -16,6 +19,7 @@ public final class SmsBackupScheduler {
 
     private static final String TAG = "SmsBackupScheduler";
 
+    private static final ExecutorService WORKER = Executors.newSingleThreadExecutor();
     private SmsBackupScheduler() { }
 
     /** (Re)schedules the periodic rotation check. Safe to call repeatedly. */
@@ -56,20 +60,26 @@ public final class SmsBackupScheduler {
      */
     public static void runNowAndSchedule(Context context, Runnable onDone) {
         Context appContext = context.getApplicationContext();
-        new AsyncTask<Void, Void, SmsMmsBackupExporter.Result>() {
-            @Override
-            protected SmsMmsBackupExporter.Result doInBackground(Void... voids) {
-                return SmsMmsBackupExporter.export(appContext);
+        Log.i(TAG, "Manual SMS backup requested");
+        WORKER.execute(() -> {
+            SmsMmsBackupExporter.Result result;
+            try {
+                result = SmsMmsBackupExporter.export(appContext);
+            } catch (RuntimeException e) {
+                Log.e(TAG, "Manual backup failed", e);
+                result = SmsMmsBackupExporter.Result.failure(e.toString());
             }
-
-            @Override
-            protected void onPostExecute(SmsMmsBackupExporter.Result result) {
-                AppPrefsSmsBackup.saveResult(appContext, result);
-                schedule(appContext);
-                if (onDone != null) {
-                    onDone.run();
+            final SmsMmsBackupExporter.Result completed = result;
+            new Handler(Looper.getMainLooper()).post(() -> {
+                try {
+                    AppPrefsSmsBackup.saveResult(appContext, completed);
+                    scheduleIfEnabled(appContext);
+                } catch (RuntimeException e) {
+                    Log.e(TAG, "Backup completion failed", e);
+                } finally {
+                    if (onDone != null) onDone.run();
                 }
-            }
-        }.execute();
+            });
+        });
     }
 }
