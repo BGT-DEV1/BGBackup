@@ -31,9 +31,7 @@ import java.io.IOException;
  *
  * The zip lives at /storage/emulated/0/.BGBackup/sms_mms_backup.zip (see
  * {@link SmsBackupConstants}) and contains one XML file listing every SMS and MMS
- * message currently on the device. The zip is rotated: once the file on disk is
- * older than {@link SmsBackupConstants#MAX_BACKUP_AGE_MILLIS}, it is deleted and a
- * fresh one is written in its place. Call {@link #rotateIfNeeded} from a periodic
+ * message currently on the device. The zip is rotated after two days, with atomic replacement of the old archive. Call {@link #rotateIfNeeded} from a periodic
  * job so this happens automatically; call {@link #export} directly to force a
  * rebuild regardless of age (e.g. right after the user enables the feature).
  *
@@ -90,10 +88,10 @@ public final class SmsMmsBackupExporter {
     }
 
     /**
-     * Deletes and rebuilds the backup zip only if it is missing or older than
+     * Rebuilds the backup zip only if it is missing or older than
      * {@link SmsBackupConstants#MAX_BACKUP_AGE_MILLIS}. Safe to call frequently.
      */
-    public static Result rotateIfNeeded(Context context) {
+    public static synchronized Result rotateIfNeeded(Context context) {
         File zip = getBackupZipFile();
         if (zip.exists()) {
             long ageMillis = System.currentTimeMillis() - zip.lastModified();
@@ -105,9 +103,9 @@ public final class SmsMmsBackupExporter {
     }
 
     /**
-     * Rebuilds the backup zip from scratch, deleting any existing one first.
+     * Rebuilds the backup zip in a temporary file, preserving the old archive on failure.
      */
-    public static Result export(Context context) {
+    public static synchronized Result export(Context context) {
         if (!hasReadSmsPermission(context)) {
             return Result.failure("READ_SMS permission not granted");
         }
@@ -118,7 +116,13 @@ public final class SmsMmsBackupExporter {
         }
 
         File zip = getBackupZipFile();
+        File stagedZip = new File(folder, ".sms_mms_backup.zip.tmp");
         File tempXml = new File(context.getCacheDir(), SmsBackupConstants.XML_ENTRY_NAME);
+        try {
+            new File(folder, ".nomedia").createNewFile();
+        } catch (IOException e) {
+            Log.w(TAG, "Unable to create .nomedia", e);
+        }
 
         int smsCount;
         int mmsCount;
@@ -145,9 +149,10 @@ public final class SmsMmsBackupExporter {
             return Result.failure("READ_SMS permission was revoked: " + e.getMessage());
         }
 
-        // Always start from a clean zip so rotation never appends to a stale archive.
-        if (zip.exists()) {
-            zip.delete();
+        // Build a fresh archive first. Never delete the last good backup on failure.
+        if (stagedZip.exists() && !stagedZip.delete()) {
+            tempXml.delete();
+            return Result.failure("Could not clear staged archive");
         }
         try {
             ZipParameters parameters = new ZipParameters();
@@ -155,13 +160,18 @@ public final class SmsMmsBackupExporter {
             parameters.setCompressionLevel(CompressionLevel.NORMAL);
             parameters.setFileNameInZip(SmsBackupConstants.XML_ENTRY_NAME);
 
-            ZipFile zipFile = new ZipFile(zip);
+            ZipFile zipFile = new ZipFile(stagedZip);
             zipFile.addFile(tempXml, parameters);
-        } catch (ZipException e) {
-            Log.e(TAG, "export: failed to create zip", e);
-            return Result.failure("Failed to create zip: " + e.getMessage());
+            if (!stagedZip.isFile() || stagedZip.length() == 0L) {
+                throw new IOException("Empty staged archive");
+            }
+            android.system.Os.rename(stagedZip.getAbsolutePath(), zip.getAbsolutePath());
+        } catch (Exception e) {
+            Log.e(TAG, "export: failed to replace backup zip", e);
+            return Result.failure("Failed to create backup: " + e.getMessage());
         } finally {
             tempXml.delete();
+            stagedZip.delete();
         }
 
         Log.i(TAG, "export: wrote " + smsCount + " SMS and " + mmsCount + " MMS to " + zip.getAbsolutePath());
