@@ -483,6 +483,24 @@
     <string name="category_backup">Import and Export</string>
     <string name="category_debug">Troubleshooting</string>
     <string name="category_experimental">Experimental</string>
+    <string name="category_sms_backup">SMS/MMS Backup</string>
+
+    <!-- Preference screen - SMS/MMS backup -->
+    <string name="sms_backup_title">SMS/MMS Backup</string>
+    <string name="sms_backup_summary">Periodically export your SMS and MMS messages to a zip file on this device.</string>
+    <string name="sms_backup_enable_title">Enable SMS/MMS backup</string>
+    <string name="sms_backup_enable_summary">Writes a zip of your messages to %1$s and refreshes it every 2 days.</string>
+    <string name="sms_backup_permission_rationale">Backing up messages requires permission to read your SMS messages.</string>
+    <string name="sms_backup_grant_permission">Grant SMS permission</string>
+    <string name="sms_backup_permission_denied">SMS permission was denied. Open Android app settings to grant it manually.</string>
+    <string name="sms_backup_open_app_settings">Open app settings</string>
+    <string name="sms_backup_back_up_now">Back up now</string>
+    <string name="sms_backup_backing_up">Backing up messages…</string>
+    <string name="sms_backup_status_title">Last backup</string>
+    <string name="sms_backup_status_never">No backup has run yet.</string>
+    <string name="sms_backup_status_success">%1$s · %2$d SMS, %3$d MMS</string>
+    <string name="sms_backup_status_failed">Failed: %1$s</string>
+    <string name="sms_backup_location_title">Backup location</string>
 
     <!-- Preference screen - Run conditions -->
     <string name="run_conditions_title">Run Conditions</string>
@@ -1168,4 +1186,6 @@
     <string name="hide_from_recents_title">Hide from recent apps</string>
     <string name="hide_from_recents_summary">Default: Disabled. Hide the app\'s tasks from the recent apps switcher. This only changes task visibility, not synchronization or Android\'s background restrictions.</string>
     <string name="show_quick_exit_button_title">Show quick exit button in main view</string>
+    <string name="sms_backup_shortcut_label">Backup Settings</string>
+    <string name="sms_backup_shortcut_long_label">SMS and MMS Backup Settings</string>
 </resources>

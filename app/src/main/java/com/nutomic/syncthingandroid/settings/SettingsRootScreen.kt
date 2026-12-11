@@ -39,6 +39,13 @@ fun SettingsRootScreen() {
         }
         item {
             Preference(
+                title = { Text(stringResource(R.string.category_sms_backup)) },
+                summary = { Text(stringResource(R.string.sms_backup_summary)) },
+                onClick = { navigator.navigateTo(SettingsRoute.SmsBackup) },
+            )
+        }
+        item {
+            Preference(
                 title = { Text(stringResource(R.string.category_user_interface)) },
                 onClick = { navigator.navigateTo(SettingsRoute.UserInterface) },
             )

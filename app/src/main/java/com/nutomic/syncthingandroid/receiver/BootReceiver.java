@@ -9,6 +9,7 @@ import android.util.Log;
 import com.nutomic.syncthingandroid.service.AppPrefs;
 import com.nutomic.syncthingandroid.service.Constants;
 import com.nutomic.syncthingandroid.service.SyncthingService;
+import com.nutomic.syncthingandroid.smsbackup.SmsBackupScheduler;
 
 import java.lang.SecurityException;
 
@@ -27,6 +28,11 @@ public class BootReceiver extends BroadcastReceiver {
         if (!bootCompleted && !packageReplaced) {
             return;
         }
+
+        // Re-arm the SMS/MMS backup rotation job if the user has enabled it. Persisted
+        // JobInfo should survive a reboot on its own, but package updates can clear it,
+        // so we re-schedule defensively on both events.
+        SmsBackupScheduler.scheduleIfEnabled(context);
 
         // Check if we should (re)start now.
         if (!AppPrefs.getStartServiceOnBoot(context)) {
