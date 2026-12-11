@@ -32,6 +32,8 @@ sealed interface SettingsRoute : NavKey {
     @Serializable
     data object RunConditions : SettingsRoute
     @Serializable
+    data object SmsBackup : SettingsRoute
+    @Serializable
     data object UserInterface : SettingsRoute
     @Serializable
     data object Behavior : SettingsRoute
@@ -57,6 +59,7 @@ sealed interface SettingsRoute : NavKey {
         // Use these strings to open particular screen directly
         fun fromString(route: String?): SettingsRoute = when (route) {
             "RunConditions" -> RunConditions
+            "SmsBackup" -> SmsBackup
             "UserInterface" -> UserInterface
             "Behavior" -> Behavior
             "SyncthingOptions" -> SyncthingOptions
@@ -112,6 +115,7 @@ fun SettingsNavDisplay(
         entryProvider = entryProvider {
             settingsRootEntry()
             settingsRunConditionsEntry()
+            settingsSmsBackupEntry()
             settingsUserInterfaceEntry()
             settingsBehaviorEntry()
             settingsSyncthingOptionsEntry()

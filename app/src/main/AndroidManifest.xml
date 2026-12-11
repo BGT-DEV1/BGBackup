@@ -11,6 +11,8 @@
     <uses-sdk tools:overrideLibrary="com.google.zxing.client.android" />
 
     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" />
+    <!-- Lets the SMS/MMS backup feature read messages to export into .BGBackup. Only requested/used if the user turns that feature on. -->
+    <uses-permission android:name="android.permission.READ_SMS" />
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
@@ -199,6 +201,12 @@
         <service
             android:name=".service.SyncTriggerJobService"
             android:label="SyncTriggerJobService"
+            android:permission="android.permission.BIND_JOB_SERVICE" >
+       </service>
+        <service
+            android:name=".smsbackup.SmsBackupJobService"
+            android:label="SmsBackupJobService"
+            android:exported="false"
             android:permission="android.permission.BIND_JOB_SERVICE" >
        </service>
         <receiver

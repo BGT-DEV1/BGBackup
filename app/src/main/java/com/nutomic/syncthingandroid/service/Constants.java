@@ -63,6 +63,14 @@ public class Constants {
     public static final String PREF_BACKUP_REL_PATH_TO_ZIP      = "backup_rel_path_to_zip";
     public static final String PREF_BACKUP_PASSWORD             = "backup_password";
 
+    // Preferences - SMS/MMS backup
+    public static final String PREF_SMS_BACKUP_ENABLED           = "sms_backup_enabled";
+    public static final String PREF_SMS_BACKUP_LAST_RUN_TIME     = "sms_backup_last_run_time";
+    public static final String PREF_SMS_BACKUP_LAST_SUCCESS      = "sms_backup_last_success";
+    public static final String PREF_SMS_BACKUP_LAST_MESSAGE      = "sms_backup_last_message";
+    public static final String PREF_SMS_BACKUP_LAST_SMS_COUNT    = "sms_backup_last_sms_count";
+    public static final String PREF_SMS_BACKUP_LAST_MMS_COUNT    = "sms_backup_last_mms_count";
+
     // Preferences - Troubleshooting
     public static final String PREF_VERBOSE_LOG                 = "verbose_log";
     public static final String PREF_ENVIRONMENT_VARIABLES       = "environment_variables";
