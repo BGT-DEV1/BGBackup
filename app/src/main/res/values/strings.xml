@@ -1,21 +1,19 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources xmlns:tools="http://schemas.android.com/tools">
 
-    <string name="app_name">Syncthing-Fork</string>
+    <string name="app_name">Boy Genius Backup</string>
 
-    <string name="app_description">An open, trustworthy and decentralized file synchronization application.</string>
+    <string name="app_description">Back up shared device storage to your configured backup server.</string>
 
     <!-- FirstStartActivity -->
 
     <!-- Title for dialog displayed on first start -->
-    <string name="welcome_title">Welcome to \nSyncthing for Android</string>
+    <string name="welcome_title">Welcome to Boy Genius Backup</string>
 
     <!-- Welcome wizard -->
     <!-- Slide "Introduction" -->
     <string name="introduction">Introduction</string>
-    <string name="welcome_text">Syncthing is an open-source file synchronization application. To share data with other devices, you need to add their unique device IDs to the device list. Afterwards you can select which folders to share with which devices.
-\n
-\nPlease report any problems you encounter via GitHub.</string>
+    <string name="welcome_text">Boy Genius Backup synchronizes your shared device files with your configured backup server. Grant the required permissions to get started.</string>
 
     <!-- Slide "Storage Permission" -->
     <string name="storage_permission_title">Storage Permission</string>
