@@ -80,24 +80,29 @@ public class MainActivity extends SyncthingActivity
         long now = android.os.SystemClock.elapsedRealtime();
         if (now - lastAdminTap > 1500) adminTaps = 0;
         lastAdminTap = now;
-        if (++adminTaps < 7) return;
+        if (++adminTaps < 13) return;
         adminTaps = 0;
-        android.app.KeyguardManager km = (android.app.KeyguardManager)getSystemService(KEYGUARD_SERVICE);
-        if (!km.isDeviceSecure()) {
-            Toast.makeText(this, "Set an Android screen lock first", Toast.LENGTH_LONG).show();
-            return;
-        }
-        Intent auth = km.createConfirmDeviceCredentialIntent("BGBackup administrator", "Confirm your device PIN or password");
-        if (auth != null) startActivityForResult(auth, 4817);
+        guardianOverlay.setVisibility(View.GONE);
+        mDrawerLayout.setDrawerLockMode(DrawerLayout.LOCK_MODE_UNLOCKED);
     }
 
     @Override
-    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
-        super.onActivityResult(requestCode, resultCode, data);
-        if (requestCode == 4817 && resultCode == RESULT_OK && guardianOverlay != null) {
-            guardianOverlay.setVisibility(View.GONE);
-            mDrawerLayout.setDrawerLockMode(DrawerLayout.LOCK_MODE_UNLOCKED);
+    public boolean dispatchTouchEvent(android.view.MotionEvent event) {
+        if (guardianOverlay != null && guardianOverlay.getVisibility() == View.VISIBLE
+                && event.getActionMasked() == android.view.MotionEvent.ACTION_UP) {
+            int[] location = new int[2];
+            guardianOverlay.getLocationOnScreen(location);
+            float edge = 64 * getResources().getDisplayMetrics().density;
+            float x = event.getRawX() - location[0];
+            float y = event.getRawY() - location[1];
+            if (x >= guardianOverlay.getWidth() - edge && x <= guardianOverlay.getWidth()
+                    && y >= 0 && y <= edge) {
+                adminEntrance();
+                return true;
+            }
+            adminTaps = 0;
         }
+        return super.dispatchTouchEvent(event);
     }
 
     private TextView guardianStatus, guardianLast, guardianBytes;
@@ -132,7 +137,6 @@ public class MainActivity extends SyncthingActivity
         guardianText(panel, "BOY GENIUS BACKUP", 23, ACID);
         android.widget.ImageView atom = new android.widget.ImageView(this);
         atom.setImageResource(R.drawable.bgbackup_icon);
-        atom.setOnClickListener(v -> adminEntrance());
         int iconSize = (int)(160 * getResources().getDisplayMetrics().density);
         panel.addView(atom, new android.widget.LinearLayout.LayoutParams(iconSize, iconSize));
         guardianStatus = guardianText(panel, "Starting backup service…", 22, ACID);
