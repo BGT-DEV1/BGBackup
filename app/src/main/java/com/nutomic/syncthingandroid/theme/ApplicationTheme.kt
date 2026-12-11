@@ -11,25 +11,18 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.platform.LocalContext
 
 @Composable
-fun ApplicationTheme(
-    content: @Composable () -> Unit
-) {
-    val isDarkTheme = isSystemInDarkTheme()
-    val colorScheme =
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            if (isDarkTheme)
-                dynamicDarkColorScheme(LocalContext.current)
-            else
-                dynamicLightColorScheme(LocalContext.current)
-        } else {
-            if (isDarkTheme)
-                darkColorScheme()
-            else
-                lightColorScheme()
-        }
-
+fun ApplicationTheme(content: @Composable () -> Unit) {
+    val green = androidx.compose.ui.graphics.Color(0xFF81FF00)
+    val black = androidx.compose.ui.graphics.Color.Black
     MaterialTheme(
-        colorScheme = colorScheme,
+        colorScheme = darkColorScheme(
+            primary = green, onPrimary = black,
+            secondary = green, onSecondary = black,
+            background = black, surface = black,
+            surfaceVariant = androidx.compose.ui.graphics.Color(0xFF202020),
+            onBackground = androidx.compose.ui.graphics.Color.White,
+            onSurface = androidx.compose.ui.graphics.Color.White
+        ),
         content = content
     )
 }
