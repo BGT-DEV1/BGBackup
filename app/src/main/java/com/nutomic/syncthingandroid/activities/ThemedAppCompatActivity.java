@@ -26,7 +26,7 @@ public abstract class ThemedAppCompatActivity extends AppCompatActivity {
                 Constants.PREF_APP_THEME, 
                 Integer.toString(AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM))
         );
-        AppCompatDelegate.setDefaultNightMode(prefAppTheme);
+        AppCompatDelegate.setDefaultNightMode(AppCompatDelegate.MODE_NIGHT_YES);
         super.onCreate(savedInstanceState);
     }
 }
