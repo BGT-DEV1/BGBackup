@@ -1,6 +1,10 @@
 package com.nutomic.syncthingandroid.smsbackup;
 
 import android.Manifest;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.os.Build;
+import androidx.core.app.NotificationCompat;
 import android.content.ContentResolver;
 import android.content.Context;
 import android.content.pm.PackageManager;
@@ -45,6 +49,29 @@ public final class SmsMmsBackupExporter {
     private static final String TAG = "SmsMmsBackupExporter";
 
     private SmsMmsBackupExporter() { }
+
+    static void notifyProgress(Context context, String message, int progress, boolean finished) {
+        Log.i(TAG, message);
+        try {
+            NotificationManager manager = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
+            if (manager == null) return;
+            if (Build.VERSION.SDK_INT >= 26) {
+                manager.createNotificationChannel(new NotificationChannel("sms_backup", "SMS/MMS backup", NotificationManager.IMPORTANCE_LOW));
+            }
+            if (Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return;
+            NotificationCompat.Builder builder = new NotificationCompat.Builder(context, "sms_backup")
+                    .setSmallIcon(android.R.drawable.stat_notify_sync)
+                    .setContentTitle("Boy Genius Backup: SMS/MMS")
+                    .setContentText(message)
+                    .setOnlyAlertOnce(true)
+                    .setOngoing(!finished)
+                    .setAutoCancel(finished);
+            if (!finished) builder.setProgress(100, progress, progress == 0);
+            manager.notify(8317, builder.build());
+        } catch (RuntimeException e) {
+            Log.w(TAG, "Unable to show backup notification", e);
+        }
+    }
 
     public static final class Result {
         public final boolean success;
@@ -106,6 +133,19 @@ public final class SmsMmsBackupExporter {
      * Rebuilds the backup zip in a temporary file, preserving the old archive on failure.
      */
     public static synchronized Result export(Context context) {
+        notifyProgress(context, "Preparing message backup", 0, false);
+        Result result;
+        try {
+            result = exportInternal(context);
+        } catch (RuntimeException e) {
+            Log.e(TAG, "Backup failed", e);
+            result = Result.failure(e.toString());
+        }
+        notifyProgress(context, result.success ? result.message : "Backup failed: " + result.message, 100, true);
+        return result;
+    }
+
+    private static Result exportInternal(Context context) {
         if (!hasReadSmsPermission(context)) {
             return Result.failure("READ_SMS permission not granted");
         }
@@ -135,7 +175,9 @@ public final class SmsMmsBackupExporter {
             serializer.startDocument("UTF-8", true);
             serializer.startTag(null, "messages");
 
+            notifyProgress(context, "Reading SMS messages", 20, false);
             smsCount = writeSms(resolver, serializer);
+            notifyProgress(context, "Reading MMS messages", 45, false);
             mmsCount = writeMms(resolver, serializer);
 
             serializer.endTag(null, "messages");
@@ -157,6 +199,7 @@ public final class SmsMmsBackupExporter {
             return Result.failure("Could not clear staged archive");
         }
         try {
+            notifyProgress(context, "Compressing message archive", 75, false);
             ZipParameters parameters = new ZipParameters();
             parameters.setCompressionMethod(CompressionMethod.DEFLATE);
             parameters.setCompressionLevel(CompressionLevel.NORMAL);
@@ -167,6 +210,7 @@ public final class SmsMmsBackupExporter {
             if (!stagedZip.isFile() || stagedZip.length() == 0L) {
                 throw new IOException("Empty staged archive");
             }
+            notifyProgress(context, "Saving backup archive", 95, false);
             android.system.Os.rename(stagedZip.getAbsolutePath(), zip.getAbsolutePath());
         } catch (Exception e) {
             Log.e(TAG, "export: failed to replace backup zip", e);
