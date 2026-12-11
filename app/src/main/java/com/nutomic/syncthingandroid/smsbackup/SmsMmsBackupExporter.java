@@ -178,7 +178,7 @@ public final class SmsMmsBackupExporter {
             notifyProgress(context, "Reading SMS messages", 20, false);
             smsCount = writeSms(resolver, serializer);
             notifyProgress(context, "Reading MMS messages", 45, false);
-            mmsCount = writeMms(resolver, serializer);
+            mmsCount = writeMms(context, resolver, serializer);
 
             serializer.endTag(null, "messages");
             serializer.endDocument();
@@ -263,13 +263,15 @@ public final class SmsMmsBackupExporter {
         return count;
     }
 
-    private static int writeMms(ContentResolver resolver, XmlSerializer serializer) throws IOException {
+    private static int writeMms(Context context, ContentResolver resolver, XmlSerializer serializer) throws IOException {
         int count = 0;
         Uri uri = Telephony.Mms.CONTENT_URI;
-        try (Cursor cursor = resolver.query(uri, null, null, null, Telephony.Mms.DATE + " ASC")) {
+        try (Cursor cursor = resolver.query(uri, new String[]{"_id", "thread_id", "date", "date_sent", "msg_box", "read", "sub"}, null, null, Telephony.Mms.DATE + " ASC")) {
             if (cursor == null) {
                 return 0;
             }
+            int total = cursor.getCount();
+            notifyProgress(context, "Reading MMS: 0 / " + total, 45, false);
             int idxId = cursor.getColumnIndex(Telephony.Mms._ID);
             int idxThreadId = cursor.getColumnIndex(Telephony.Mms.THREAD_ID);
             int idxDate = cursor.getColumnIndex(Telephony.Mms.DATE);
@@ -299,6 +301,9 @@ public final class SmsMmsBackupExporter {
 
                 serializer.endTag(null, "mms");
                 count++;
+                if (count == 1 || count % 100 == 0 || count == total) {
+                    notifyProgress(context, "Reading MMS: " + count + " / " + total, 45 + (int)(29L * count / Math.max(1, total)), false);
+                }
             }
         }
         return count;
@@ -309,7 +314,7 @@ public final class SmsMmsBackupExporter {
             return;
         }
         Uri addrUri = Uri.parse("content://mms/" + mmsId + "/addr");
-        try (Cursor cursor = resolver.query(addrUri, null, null, null, null)) {
+        try (Cursor cursor = resolver.query(addrUri, new String[]{"address", "type"}, null, null, null)) {
             if (cursor == null) {
                 return;
             }
@@ -328,8 +333,8 @@ public final class SmsMmsBackupExporter {
         if (mmsId == null) {
             return;
         }
-        Uri partUri = Uri.parse("content://mms/part");
-        try (Cursor cursor = resolver.query(partUri, null, "mid=?", new String[]{mmsId}, null)) {
+        Uri partUri = Uri.parse("content://mms/" + mmsId + "/part");
+        try (Cursor cursor = resolver.query(partUri, new String[]{"ct", "name", "text"}, null, null, null)) {
             if (cursor == null) {
                 return;
             }
