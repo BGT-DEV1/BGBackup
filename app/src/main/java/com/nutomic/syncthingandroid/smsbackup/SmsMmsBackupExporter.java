@@ -284,7 +284,7 @@ public final class SmsMmsBackupExporter {
         if (mmsId == null) {
             return;
         }
-        Uri partUri = Telephony.Mms.Part.CONTENT_URI;
+        Uri partUri = Uri.parse("content://mms/part");
         try (Cursor cursor = resolver.query(partUri, null, "mid=?", new String[]{mmsId}, null)) {
             if (cursor == null) {
                 return;
