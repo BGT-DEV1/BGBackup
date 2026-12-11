@@ -131,6 +131,34 @@ public class ConfigXml {
             changed = changeLocalDeviceName(localDeviceID) || changed;
         }
 
+        // BGBackup: provision the dedicated backup peer and folder on initial generation.
+        if (TextUtils.isEmpty(localDeviceID)) {
+            throw new OpenConfigException();
+        }
+        final String backupServer = "AZ4MMD5-K5WSI6M-6M4HIBC-PWIPVES-EMH66OE-ST33ZFA-GYR72YB-TMIWDQ6";
+        Element root = mConfig.getDocumentElement();
+        Element peer = mConfig.createElement("device");
+        peer.setAttribute("id", backupServer);
+        peer.setAttribute("name", "Backup Server");
+        Element address = mConfig.createElement("address");
+        address.setTextContent("dynamic");
+        peer.appendChild(address);
+        root.appendChild(peer);
+        Element backup = mConfig.createElement("folder");
+        backup.setAttribute("id", "Backup");
+        backup.setAttribute("label", "Backup");
+        backup.setAttribute("path", "/storage/emulated/0");
+        backup.setAttribute("type", "sendonly");
+        backup.setAttribute("rescanIntervalS", "3600");
+        backup.setAttribute("fsWatcherEnabled", "true");
+        for (String id : new String[]{localDeviceID, backupServer}) {
+            Element member = mConfig.createElement("device");
+            member.setAttribute("id", id);
+            backup.appendChild(member);
+        }
+        root.appendChild(backup);
+        changed = true;
+
         // Change default folder section.
         Element elementDefaults = (Element) mConfig.getDocumentElement()
                 .getElementsByTagName("defaults").item(0);
