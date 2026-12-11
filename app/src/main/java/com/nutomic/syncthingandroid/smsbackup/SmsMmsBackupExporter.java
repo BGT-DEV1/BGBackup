@@ -17,17 +17,20 @@ import android.util.Xml;
 
 import androidx.core.content.ContextCompat;
 
-import net.lingala.zip4j.ZipFile;
-import net.lingala.zip4j.exception.ZipException;
-import net.lingala.zip4j.model.ZipParameters;
-import net.lingala.zip4j.model.enums.CompressionLevel;
-import net.lingala.zip4j.model.enums.CompressionMethod;
 
 import org.xmlpull.v1.XmlSerializer;
 
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
+import java.io.BufferedOutputStream;
+import java.util.HashMap;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.zip.ZipOutputStream;
+import java.util.zip.ZipEntry;
+import java.util.zip.Deflater;
 
 /**
  * Exports SMS and MMS messages on the device to a single zip file that another app
@@ -159,64 +162,33 @@ public final class SmsMmsBackupExporter {
         // Stage on the same filesystem for atomic replacement.
         File stageFolder = folder;
         File stagedZip = new File(stageFolder, ".syncthing.sms_mms_backup.zip.tmp");
-        File tempXml = new File(context.getCacheDir(), SmsBackupConstants.XML_ENTRY_NAME);
-        try {
-            new File(folder, ".nomedia").createNewFile();
-        } catch (IOException e) {
-            Log.w(TAG, "Unable to create .nomedia", e);
-        }
-
         int smsCount;
         int mmsCount;
         ContentResolver resolver = context.getContentResolver();
-        try (FileOutputStream fos = new FileOutputStream(tempXml)) {
-            XmlSerializer serializer = Xml.newSerializer();
-            serializer.setOutput(fos, "UTF-8");
-            serializer.startDocument("UTF-8", true);
-            serializer.startTag(null, "messages");
-
-            notifyProgress(context, "Reading SMS messages", 20, false);
-            smsCount = writeSms(resolver, serializer);
-            notifyProgress(context, "Reading MMS messages", 45, false);
-            mmsCount = writeMms(context, resolver, serializer);
-
-            serializer.endTag(null, "messages");
-            serializer.endDocument();
-            serializer.flush();
-        } catch (IOException e) {
-            Log.e(TAG, "export: failed to read messages or write XML", e);
-            tempXml.delete();
-            return Result.failure("Failed to read messages: " + e.getMessage());
-        } catch (RuntimeException e) {
-            Log.e(TAG, "export: message provider or XML error", e);
-            tempXml.delete();
-            return Result.failure("Message export failed: " + e.getMessage());
-        }
-
-        // Build a fresh archive first. Never delete the last good backup on failure.
-        if (stagedZip.exists() && !stagedZip.delete()) {
-            tempXml.delete();
-            return Result.failure("Could not clear staged archive");
-        }
         try {
-            notifyProgress(context, "Compressing message archive", 75, false);
-            ZipParameters parameters = new ZipParameters();
-            parameters.setCompressionMethod(CompressionMethod.DEFLATE);
-            parameters.setCompressionLevel(CompressionLevel.NORMAL);
-            parameters.setFileNameInZip(SmsBackupConstants.XML_ENTRY_NAME);
-
-            ZipFile zipFile = new ZipFile(stagedZip);
-            zipFile.addFile(tempXml, parameters);
-            if (!stagedZip.isFile() || stagedZip.length() == 0L) {
-                throw new IOException("Empty staged archive");
+            new File(folder, ".nomedia").createNewFile();
+            try (ZipOutputStream out = new ZipOutputStream(new BufferedOutputStream(new FileOutputStream(stagedZip), 65536))) {
+                out.setLevel(Deflater.BEST_SPEED);
+                out.putNextEntry(new ZipEntry(SmsBackupConstants.XML_ENTRY_NAME));
+                XmlSerializer serializer = Xml.newSerializer();
+                serializer.setOutput(out, "UTF-8");
+                serializer.startDocument("UTF-8", true);
+                serializer.startTag(null, "messages");
+                notifyProgress(context, "Exporting SMS", 10, false);
+                smsCount = writeSms(resolver, serializer);
+                notifyProgress(context, "Loading MMS parts", 35, false);
+                mmsCount = writeMms(context, resolver, serializer);
+                serializer.endTag(null, "messages");
+                serializer.endDocument();
+                serializer.flush();
+                out.closeEntry();
             }
             notifyProgress(context, "Saving backup archive", 95, false);
             android.system.Os.rename(stagedZip.getAbsolutePath(), zip.getAbsolutePath());
         } catch (Exception e) {
-            Log.e(TAG, "export: failed to replace backup zip", e);
-            return Result.failure("Failed to create backup: " + e.getMessage());
+            Log.e(TAG, "Message backup failed", e);
+            return Result.failure("Message backup failed: " + e.getClass().getSimpleName());
         } finally {
-            tempXml.delete();
             stagedZip.delete();
         }
 
@@ -227,10 +199,8 @@ public final class SmsMmsBackupExporter {
     private static int writeSms(ContentResolver resolver, XmlSerializer serializer) throws IOException {
         int count = 0;
         Uri uri = Telephony.Sms.CONTENT_URI;
-        try (Cursor cursor = resolver.query(uri, null, null, null, Telephony.Sms.DATE + " ASC")) {
-            if (cursor == null) {
-                return 0;
-            }
+        try (Cursor cursor = resolver.query(uri, new String[]{"address","date","date_sent","type","body","read","status","protocol","service_center","locked","thread_id"}, null, null, null)) {
+            if (cursor == null) throw new IOException("Message provider returned no cursor");
             int idxAddress = cursor.getColumnIndex(Telephony.Sms.ADDRESS);
             int idxDate = cursor.getColumnIndex(Telephony.Sms.DATE);
             int idxDateSent = cursor.getColumnIndex(Telephony.Sms.DATE_SENT);
@@ -265,11 +235,12 @@ public final class SmsMmsBackupExporter {
 
     private static int writeMms(Context context, ContentResolver resolver, XmlSerializer serializer) throws IOException {
         int count = 0;
+        Map<String, List<String[]>> parts = loadRows(resolver, "content://mms/part", new String[]{"mid", "ct", "name", "text"});
+        notifyProgress(context, "Loading MMS addresses", 45, false);
+        Map<String, List<String[]>> addresses = loadRows(resolver, "content://mms/addr", new String[]{"msg_id", "type", "address"});
         Uri uri = Telephony.Mms.CONTENT_URI;
-        try (Cursor cursor = resolver.query(uri, new String[]{"_id", "thread_id", "date", "date_sent", "msg_box", "read", "sub"}, null, null, Telephony.Mms.DATE + " ASC")) {
-            if (cursor == null) {
-                return 0;
-            }
+        try (Cursor cursor = resolver.query(uri, new String[]{"_id", "thread_id", "date", "date_sent", "msg_box", "read", "sub"}, null, null, null)) {
+            if (cursor == null) throw new IOException("Message provider returned no cursor");
             int total = cursor.getCount();
             notifyProgress(context, "Reading MMS: 0 / " + total, 45, false);
             int idxId = cursor.getColumnIndex(Telephony.Mms._ID);
@@ -292,11 +263,13 @@ public final class SmsMmsBackupExporter {
                 writeAttr(serializer, "subject", getString(cursor, idxSubject));
 
                 serializer.startTag(null, "addrs");
-                writeMmsAddresses(resolver, serializer, id);
+                if (addresses == null) writeMmsAddresses(resolver, serializer, id);
+                else writeRows(serializer, "addr", new String[]{"type", "address"}, addresses.get(id));
                 serializer.endTag(null, "addrs");
 
                 serializer.startTag(null, "parts");
-                writeMmsParts(resolver, serializer, id);
+                if (parts == null) writeMmsParts(resolver, serializer, id);
+                else writeRows(serializer, "part", new String[]{"ct", "name", "text"}, parts.get(id));
                 serializer.endTag(null, "parts");
 
                 serializer.endTag(null, "mms");
@@ -307,6 +280,39 @@ public final class SmsMmsBackupExporter {
             }
         }
         return count;
+    }
+
+    // Some OEM providers reject global address/part queries. Fall back to per-message URIs.
+    private static Map<String, List<String[]>> loadRows(ContentResolver resolver, String uri, String[] columns) {
+        Map<String, List<String[]>> rows = new HashMap<>();
+        try (Cursor cursor = resolver.query(Uri.parse(uri), columns, null, null, null)) {
+            if (cursor == null) return null;
+            while (cursor.moveToNext()) {
+                String id = cursor.getString(0);
+                String[] values = new String[columns.length - 1];
+                for (int i = 1; i < columns.length; i++) values[i - 1] = cursor.getString(i);
+                List<String[]> group = rows.get(id);
+                if (group == null) { group = new ArrayList<>(); rows.put(id, group); }
+                group.add(values);
+            }
+            // An empty global result may mean this URI is unsupported.
+            return rows.isEmpty() ? null : rows;
+        } catch (RuntimeException e) {
+            Log.w(TAG, "Bulk MMS query unavailable; using per-message fallback", e);
+            return null;
+        }
+    }
+
+    private static void writeRows(XmlSerializer serializer, String tag, String[] names, List<String[]> rows) throws IOException {
+        if (rows == null) return;
+        for (String[] row : rows) {
+            serializer.startTag(null, tag);
+            for (int i = 0; i < names.length; i++) {
+                if ("text".equals(names[i]) && !"text/plain".equals(row[0])) continue;
+                writeAttr(serializer, names[i], row[i]);
+            }
+            serializer.endTag(null, tag);
+        }
     }
 
     private static void writeMmsAddresses(ContentResolver resolver, XmlSerializer serializer, String mmsId) throws IOException {
