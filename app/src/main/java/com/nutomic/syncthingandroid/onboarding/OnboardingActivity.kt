@@ -1,6 +1,10 @@
 package com.nutomic.syncthingandroid.onboarding
 
 import android.Manifest
+import android.net.Uri
+import android.provider.Settings
+import com.nutomic.syncthingandroid.smsbackup.AppPrefsSmsBackup
+import com.nutomic.syncthingandroid.smsbackup.SmsBackupScheduler
 import android.content.Intent
 import android.content.SharedPreferences
 import android.content.pm.PackageManager
@@ -46,6 +50,7 @@ data class OnboardingUiState(
     val hasLocationPermission: Boolean = false,
     val hasLocalNetworkPermission: Boolean = false,
     val hasNotificationPermission: Boolean = false,
+    val hasSmsPermission: Boolean = false,
     val hasConfig: Boolean = false,
     val isRunningOnTv: Boolean = false,
     val keyGenerationRunning: Boolean = false,
@@ -67,6 +72,31 @@ class OnboardingActivity : ThemedAppCompatActivity() {
     lateinit var prefs: SharedPreferences
 
     private var uiState by mutableStateOf(OnboardingUiState())
+
+    private fun hasSmsPermission() = ContextCompat.checkSelfPermission(this, Manifest.permission.READ_SMS) == PackageManager.PERMISSION_GRANTED
+
+    private fun openSmsSettings() {
+        startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + packageName)))
+    }
+
+    private val smsPermissionLauncher = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
+        refreshPermissionState()
+        openSmsSettings()
+    }
+
+    private fun requestSmsPermission() {
+        if (hasSmsPermission()) openSmsSettings()
+        else smsPermissionLauncher.launch(Manifest.permission.READ_SMS)
+    }
+
+    private fun finishSmsSetup() {
+        if (hasSmsPermission()) {
+            AppPrefsSmsBackup.setEnabled(this, true)
+            SmsBackupScheduler.runNowAndSchedule(this, null)
+        }
+        prefs.edit().putBoolean("bg_sms_consent_prompt_v1", true).apply()
+        advance()
+    }
 
     private val notificationPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -176,7 +206,7 @@ class OnboardingActivity : ThemedAppCompatActivity() {
             val shouldSkipToMain = haveStoragePermission &&
                     haveLocalNetworkPermission &&
                     haveNotificationPermission &&
-                    haveConfig
+                    haveConfig && prefs.getBoolean("bg_sms_consent_prompt_v1", false)
             if (shouldSkipToMain) {
                 // minimum requirements met, go to main
                 return startApp()
@@ -190,6 +220,7 @@ class OnboardingActivity : ThemedAppCompatActivity() {
             hasLocationPermission = haveLocationPermission,
             hasLocalNetworkPermission = haveLocalNetworkPermission,
             hasNotificationPermission = haveNotificationPermission,
+            hasSmsPermission = hasSmsPermission(),
             hasConfig = haveConfig,
             isRunningOnTv = isRunningOnTv,
             // A key-generation coroutine cannot survive recreation, so never restore it as running.
@@ -203,12 +234,14 @@ class OnboardingActivity : ThemedAppCompatActivity() {
                 OnboardingPage.LOCAL_NETWORK_PERMISSION.takeUnless { haveLocalNetworkPermission },
                 OnboardingPage.NOTIFICATION_PERMISSION.takeUnless { haveNotificationPermission },
                 OnboardingPage.KEY_GENERATION.takeUnless { haveConfig },
+                OnboardingPage.SMS_PERMISSION.takeUnless { prefs.getBoolean("bg_sms_consent_prompt_v1", false) },
             ),
             hasStoragePermission = haveStoragePermission,
             hasIgnoreDozePermission = haveIgnoreDozePermission,
             hasLocationPermission = haveLocationPermission,
             hasLocalNetworkPermission = haveLocalNetworkPermission,
             hasNotificationPermission = haveNotificationPermission,
+            hasSmsPermission = hasSmsPermission(),
             hasConfig = haveConfig,
             isRunningOnTv = isRunningOnTv,
             keyGenerationStatus = getString(R.string.web_gui_creating_key),
@@ -232,7 +265,9 @@ class OnboardingActivity : ThemedAppCompatActivity() {
                         uiState = uiState,
                         onBack = ::handleBack,
                         onContinue = ::advance,
-                        onFinishOnboarding = ::startApp,
+                        onFinishOnboarding = ::advance,
+                        onGrantSmsPermission = ::requestSmsPermission,
+                        onFinishSmsSetup = ::finishSmsSetup,
                         onGrantLocationPermission = ::requestLocationPermission,
                         onGrantLocalNetworkPermission = ::requestLocalNetworkPermission,
                         onGrantNotificationPermission = ::requestNotificationPermission,
@@ -367,6 +402,7 @@ class OnboardingActivity : ThemedAppCompatActivity() {
             hasLocationPermission = haveLocationPermission(),
             hasLocalNetworkPermission = PermissionUtil.haveLocalNetworkPermission(this),
             hasNotificationPermission = haveNotificationPermission(),
+            hasSmsPermission = hasSmsPermission(),
             hasConfig = checkForParseableConfig(),
         )
     }

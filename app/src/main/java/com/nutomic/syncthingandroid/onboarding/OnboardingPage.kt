@@ -1,6 +1,7 @@
 package com.nutomic.syncthingandroid.onboarding
 
 import androidx.compose.runtime.Composable
+import com.nutomic.syncthingandroid.onboarding.pages.SmsPermissionPage
 import com.nutomic.syncthingandroid.onboarding.pages.BatteryOptimizationPage
 import com.nutomic.syncthingandroid.onboarding.pages.KeyGenerationPage
 import com.nutomic.syncthingandroid.onboarding.pages.LocalNetworkPermissionPage
@@ -20,6 +21,7 @@ enum class OnboardingPage {
     LOCAL_NETWORK_PERMISSION,
     NOTIFICATION_PERMISSION,
     KEY_GENERATION,
+    SMS_PERMISSION,
 }
 
 /**
@@ -34,6 +36,8 @@ fun OnboardingPage(
     onBack: () -> Unit,
     onContinue: () -> Unit,
     onFinishOnboarding: () -> Unit,
+    onGrantSmsPermission: () -> Unit,
+    onFinishSmsSetup: () -> Unit,
     onGrantLocationPermission: () -> Unit,
     onGrantLocalNetworkPermission: () -> Unit,
     onGrantNotificationPermission: () -> Unit,
@@ -84,6 +88,7 @@ fun OnboardingPage(
             onContinue = onContinue,
             onGrantNotificationPermission = onGrantNotificationPermission,
         )
+        OnboardingPage.SMS_PERMISSION -> SmsPermissionPage(uiState, pageIndex, requestTvFocus, onBack, onGrantSmsPermission, onFinishSmsSetup)
         OnboardingPage.KEY_GENERATION -> KeyGenerationPage(
             uiState = uiState,
             pageIndex = pageIndex,

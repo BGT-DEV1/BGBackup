@@ -503,7 +503,7 @@ public class MainActivity extends SyncthingActivity
         // Register OnBackPressedCallback
         getOnBackPressedDispatcher().addCallback(this, mBackPressedCallback);
         showGuardian();
-        offerOptionalMessageBackup();
+
     }
     
     

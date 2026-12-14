@@ -39,7 +39,7 @@ fun KeyGenerationPage(
             if (uiState.keyGenerationFailed) {
                 R.string.open_log
             } else {
-                R.string.finish
+                if (pageIndex < uiState.pages.lastIndex) R.string.cont else R.string.finish
             }
         ),
         nextEnabled = uiState.keyGenerationFailed || uiState.hasConfig,
