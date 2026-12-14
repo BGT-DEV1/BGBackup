@@ -123,9 +123,9 @@ public final class SmsMmsBackupExporter {
      * {@link SmsBackupConstants#MAX_BACKUP_AGE_MILLIS}. Safe to call frequently.
      */
     public static synchronized Result rotateIfNeeded(Context context) {
-        File zip = getBackupZipFile();
-        if (zip.exists()) {
-            long ageMillis = System.currentTimeMillis() - zip.lastModified();
+        long last = context.getSharedPreferences("bg_monthly", Context.MODE_PRIVATE).getLong("last", 0);
+        if (last > 0) {
+            long ageMillis = System.currentTimeMillis() - last;
             if (ageMillis >= 0 && ageMillis < SmsBackupConstants.MAX_BACKUP_AGE_MILLIS) {
                 return Result.skipped();
             }
@@ -149,60 +149,101 @@ public final class SmsMmsBackupExporter {
         return result;
     }
 
+    private static final long RESERVE = 5L * 1024 * 1024 * 1024;
+    private static final long YEAR = 365L * 24 * 60 * 60 * 1000;
+
     private static Result exportInternal(Context context) {
-        if (!hasReadSmsPermission(context)) {
-            return Result.failure("READ_SMS permission not granted");
-        }
-
-        File folder = getBackupFolder();
-        if (!folder.exists() && !folder.mkdirs()) {
-            return Result.failure("Could not create backup folder " + folder.getAbsolutePath());
-        }
-
-        File zip = getBackupZipFile();
-        // Stage on the same filesystem for atomic replacement.
-        File stageFolder = folder;
-        File stagedZip = new File(stageFolder, ".syncthing.sms_mms_backup.zip.tmp");
-        int smsCount;
-        int mmsCount;
+        if (!hasReadSmsPermission(context)) return Result.failure("READ_SMS permission not granted");
+        File root = new File(getBackupFolder(), "Messages");
+        android.content.SharedPreferences prefs = context.getSharedPreferences("bg_monthly", Context.MODE_PRIVATE);
         ContentResolver resolver = context.getContentResolver();
         try {
-            new File(folder, ".nomedia").createNewFile();
-            try (ZipOutputStream out = new ZipOutputStream(new BufferedOutputStream(new FileOutputStream(stagedZip), 65536))) {
-                out.setLevel(Deflater.BEST_SPEED);
-                out.putNextEntry(new ZipEntry(SmsBackupConstants.XML_ENTRY_NAME));
-                XmlSerializer serializer = Xml.newSerializer();
-                serializer.setOutput(out, "UTF-8");
-                serializer.startDocument("UTF-8", true);
-                serializer.startTag(null, "messages");
-                notifyProgress(context, "Exporting SMS", 10, false);
-                smsCount = writeSms(resolver, serializer);
-                notifyProgress(context, "Loading MMS parts", 35, false);
-                mmsCount = writeMms(context, resolver, serializer);
-                serializer.endTag(null, "messages");
-                serializer.endDocument();
-                serializer.flush();
-                out.closeEntry();
-                exportAttachments(context, resolver, out);
+            if (!root.isDirectory() && !root.mkdirs()) throw new IOException("Cannot create message folder");
+            java.util.Map<String, String[]> groups = new java.util.TreeMap<>();
+            java.util.Map<String, String> fingerprints = new java.util.HashMap<>();
+            java.text.SimpleDateFormat month = new java.text.SimpleDateFormat("yyyy-MM", java.util.Locale.US);
+            month.setTimeZone(java.util.TimeZone.getTimeZone("UTC"));
+            for (boolean mms : new boolean[]{false, true}) {
+                try (Cursor cursor = resolver.query(mms ? Telephony.Mms.CONTENT_URI : Telephony.Sms.CONTENT_URI,
+                        new String[]{"_id", "thread_id", "date", "read"}, null, null, "_id ASC")) {
+                    if (cursor == null) throw new IOException("Message provider unavailable");
+                    while (cursor.moveToNext()) {
+                        String thread = cursor.getString(1);
+                        if (thread == null || !thread.matches("[0-9]+")) throw new IOException("Invalid thread ID");
+                        String period = month.format(new java.util.Date(cursor.getLong(2) * (mms ? 1000L : 1L)));
+                        String key = thread + "/" + period;
+                        groups.put(key, new String[]{thread, period});
+                        String prior = fingerprints.get(key);
+                        fingerprints.put(key, Integer.toHexString((prior == null ? 0 : prior.hashCode()) * 31
+                            + (mms + ":" + cursor.getString(0) + ":" + cursor.getString(2) + ":" + cursor.getString(3)).hashCode()));
+                    }
+                }
             }
-            notifyProgress(context, "Saving backup archive", 95, false);
-            android.system.Os.rename(stagedZip.getAbsolutePath(), zip.getAbsolutePath());
+            long now = System.currentTimeMillis();
+            if (now - prefs.getLong("annual", 0) >= YEAR) {
+                clearArchives(root);
+                if (!prefs.edit().clear().putLong("annual", now).commit()) throw new IOException("Cannot save rebuild state");
+            }
+            File legacy = getBackupZipFile();
+            if (legacy.exists() && !legacy.delete()) throw new IOException("Cannot remove legacy archive");
+            int smsCount = 0, mmsCount = 0, done = 0;
+            for (java.util.Map.Entry<String, String[]> group : groups.entrySet()) {
+                String key = group.getKey(), thread = group.getValue()[0], period = group.getValue()[1];
+                File dir = new File(root, "Thread " + thread);
+                if (!dir.isDirectory() && !dir.mkdirs()) throw new IOException("Cannot create thread folder");
+                File zip = new File(dir, period + ".zip");
+                String fingerprint = fingerprints.get(key);
+                if (zip.isFile() && fingerprint.equals(prefs.getString(key, ""))) { done++; continue; }
+                if (dir.getUsableSpace() < RESERVE) throw new IOException("Less than 5 GB free");
+                java.util.Calendar cal = java.util.Calendar.getInstance(java.util.TimeZone.getTimeZone("UTC"));
+                cal.setTime(month.parse(period));
+                long from = cal.getTimeInMillis();
+                cal.add(java.util.Calendar.MONTH, 1);
+                long to = cal.getTimeInMillis();
+                File stage = new File(dir, ".syncthing." + period + ".zip.tmp");
+                try {
+                    try (ZipOutputStream out = new ZipOutputStream(new BufferedOutputStream(new FileOutputStream(stage), 65536))) {
+                        out.setLevel(Deflater.BEST_SPEED);
+                        out.putNextEntry(new ZipEntry(SmsBackupConstants.XML_ENTRY_NAME));
+                        XmlSerializer xml = Xml.newSerializer();
+                        xml.setOutput(out, "UTF-8");
+                        xml.startDocument("UTF-8", true);
+                        xml.startTag(null, "messages");
+                        smsCount += writeSms(resolver, xml, thread, from, to);
+                        mmsCount += writeMms(context, resolver, xml, thread, from, to);
+                        xml.endTag(null, "messages");
+                        xml.endDocument();
+                        xml.flush();
+                        out.closeEntry();
+                        exportAttachments(context, resolver, out, thread, from, to, dir);
+                    }
+                    android.system.Os.rename(stage.getAbsolutePath(), zip.getAbsolutePath());
+                    prefs.edit().putString(key, fingerprint).apply();
+                } finally { stage.delete(); }
+                notifyProgress(context, "Conversation archives: " + (++done) + " / " + groups.size(), 10 + 85 * done / Math.max(1, groups.size()), false);
+            }
+            prefs.edit().putLong("last", now).apply();
+            return Result.success(smsCount, mmsCount);
         } catch (Exception e) {
-            Log.e(TAG, "Message backup failed", e);
-            return Result.failure("Message backup failed: " + e.getClass().getSimpleName() + ": " + e.getMessage());
-        } finally {
-            stagedZip.delete();
+            Log.e(TAG, "Monthly export failed", e);
+            return Result.failure(e.toString());
         }
-
-        Log.i(TAG, "export: wrote " + smsCount + " SMS and " + mmsCount + " MMS to " + zip.getAbsolutePath());
-        if (mmsCount == 0) return new Result(true, false, smsCount, 0, "Backed up " + smsCount + " SMS; no MMS exposed by Android");
-        return Result.success(smsCount, mmsCount);
     }
 
-    private static int writeSms(ContentResolver resolver, XmlSerializer serializer) throws IOException {
+    private static void clearArchives(File directory) throws IOException {
+        File[] files = directory.listFiles();
+        if (files == null) throw new IOException("Cannot list archive directory");
+        for (File file : files) {
+            if (file.isDirectory()) clearArchives(file);
+            else if (file.getName().matches("[0-9]{4}-[0-9]{2}\\.zip") && !file.delete())
+                throw new IOException("Cannot remove old archive");
+        }
+    }
+
+    private static int writeSms(ContentResolver resolver, XmlSerializer serializer, String thread, long from, long to) throws IOException {
         int count = 0;
         Uri uri = Telephony.Sms.CONTENT_URI;
-        try (Cursor cursor = resolver.query(uri, new String[]{"address","date","date_sent","type","body","read","status","protocol","service_center","locked","thread_id"}, null, null, null)) {
+        try (Cursor cursor = resolver.query(uri, new String[]{"address","date","date_sent","type","body","read","status","protocol","service_center","locked","thread_id"}, "thread_id=? AND date>=? AND date<?", new String[]{thread, Long.toString(from), Long.toString(to)}, null)) {
             if (cursor == null) throw new IOException("Message provider returned no cursor");
             int idxAddress = cursor.getColumnIndex(Telephony.Sms.ADDRESS);
             int idxDate = cursor.getColumnIndex(Telephony.Sms.DATE);
@@ -236,13 +277,13 @@ public final class SmsMmsBackupExporter {
         return count;
     }
 
-    private static int writeMms(Context context, ContentResolver resolver, XmlSerializer serializer) throws IOException {
+    private static int writeMms(Context context, ContentResolver resolver, XmlSerializer serializer, String thread, long from, long to) throws IOException {
         int count = 0;
-        Map<String, List<String[]>> parts = loadRows(resolver, "content://mms/part", new String[]{"mid", "ct", "name", "text"});
+        Map<String, List<String[]>> parts = null;
         notifyProgress(context, "Loading MMS addresses", 45, false);
-        Map<String, List<String[]>> addresses = loadRows(resolver, "content://mms/addr", new String[]{"msg_id", "type", "address"});
+        Map<String, List<String[]>> addresses = null;
         Uri uri = Telephony.Mms.CONTENT_URI;
-        try (Cursor cursor = resolver.query(uri, new String[]{"_id", "thread_id", "date", "date_sent", "msg_box", "read", "sub"}, null, null, null)) {
+        try (Cursor cursor = resolver.query(uri, new String[]{"_id", "thread_id", "date", "date_sent", "msg_box", "read", "sub"}, "thread_id=? AND date>=? AND date<?", new String[]{thread, Long.toString(from/1000), Long.toString(to/1000)}, null)) {
             if (cursor == null) throw new IOException("Message provider returned no cursor");
             int total = cursor.getCount();
             notifyProgress(context, "Reading MMS: 0 / " + total, 45, false);
@@ -365,16 +406,23 @@ public final class SmsMmsBackupExporter {
         }
     }
 
-    private static void exportAttachments(Context context, ContentResolver resolver, ZipOutputStream out) throws IOException {
+    private static void exportAttachments(Context context, ContentResolver resolver, ZipOutputStream out, String thread, long from, long to, File dir) throws IOException {
         notifyProgress(context, "Exporting MMS attachments", 80, false);
         int count = 0;
         byte[] buffer = new byte[65536];
+        java.util.Set<String> ids = new java.util.HashSet<>();
+        try (Cursor headers = resolver.query(Telephony.Mms.CONTENT_URI, new String[]{"_id"}, "thread_id=? AND date>=? AND date<?", new String[]{thread, Long.toString(from/1000), Long.toString(to/1000)}, null)) {
+            if (headers == null) throw new IOException("MMS headers unavailable");
+            while (headers.moveToNext()) ids.add(headers.getString(0));
+        }
+        if (ids.isEmpty()) return;
         try (Cursor cursor = resolver.query(Uri.parse("content://mms/part"),
                 new String[]{"_id", "mid", "ct", "_data"}, null, null, null)) {
             if (cursor == null) throw new IOException("MMS attachment provider unavailable");
             while (cursor.moveToNext()) {
                 String id = cursor.getString(0);
                 String mid = cursor.getString(1);
+                if (!ids.contains(mid)) continue;
                 String type = cursor.getString(2);
                 if (cursor.isNull(3) || "text/plain".equals(type) || "application/smil".equals(type)) continue;
                 if (id == null || mid == null || !id.matches("[0-9]+") || !mid.matches("[0-9]+")) continue;
@@ -382,9 +430,13 @@ public final class SmsMmsBackupExporter {
                 if (ext == null || !ext.matches("[a-zA-Z0-9]+")) ext = "bin";
                 try (InputStream in = resolver.openInputStream(Uri.parse("content://mms/part/" + id))) {
                     if (in == null) throw new IOException("MMS attachment unavailable");
-                    out.putNextEntry(new ZipEntry("attachments/" + mid + "/" + id + "." + ext));
+                    String category = type != null && type.startsWith("image/") ? "Images" : type != null && type.startsWith("video/") ? "Videos" : type != null && type.startsWith("audio/") ? "Audio" : "Other";
+                    out.putNextEntry(new ZipEntry(category + "/" + mid + "_" + id + "." + ext));
                     int n;
-                    while ((n = in.read(buffer)) != -1) out.write(buffer, 0, n);
+                    while ((n = in.read(buffer)) != -1) {
+                        if (dir.getUsableSpace() < RESERVE) throw new IOException("Storage reserve reached");
+                        out.write(buffer, 0, n);
+                    }
                     out.closeEntry();
                 }
                 count++;
