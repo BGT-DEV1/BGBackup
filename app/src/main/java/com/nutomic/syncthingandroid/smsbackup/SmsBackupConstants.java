@@ -12,8 +12,8 @@ public final class SmsBackupConstants {
 
     private SmsBackupConstants() { }
 
-    /** Hidden folder created on internal (shared) storage, e.g. /storage/emulated/0/.BGBackup */
-    public static final String BACKUP_FOLDER_NAME = ".BGBackup";
+    /** Backup folder on shared storage, under Android/media */
+    public static final String BACKUP_FOLDER_NAME = "Android/media/com.boygenius.backup";
 
     /** Name of the zip file written into {@link #BACKUP_FOLDER_NAME}. */
     public static final String BACKUP_FILE_NAME = "sms_mms_backup.zip";
