@@ -230,7 +230,7 @@ public class MainActivity extends SyncthingActivity
             guardianStatus.setText("Scanning or synchronizing");
             return;
         }
-        if (folder.errors > 0 || !folder.error.isEmpty() || !folder.invalid.isEmpty()) {
+        if (!folder.error.isEmpty() || !folder.invalid.isEmpty()) {
             guardianStatus.setText("Backup needs attention");
             return;
         }
@@ -251,17 +251,48 @@ public class MainActivity extends SyncthingActivity
                     }
                     String bytes = android.text.format.Formatter.formatFileSize(this, Math.max(0, total - need));
                     guardianBytes.setText(bytes);
-                    if (data.optDouble("completion", -1) >= 100 && need == 0
+                    if (folder.errors == 0 && data.optDouble("completion", -1) >= 100 && need == 0
                         && data.optLong("needItems", -1) == 0 && data.optLong("needDeletes", -1) == 0) {
-                        guardianStatus.setText("Backup up to date");
+                        guardianStatus.setText("Backup complete");
                         if (guardianSequence != folder.sequence || !bytes.equals(mPreferences.getString("bg_protected_bytes", ""))) {
                             guardianSequence = folder.sequence;
                             String date = java.text.DateFormat.getDateTimeInstance().format(new Date());
                             guardianLast.setText(date);
                             mPreferences.edit().putString("bg_last_backup", date).putString("bg_protected_bytes", bytes).apply();
                         }
+                    } else if (data.optDouble("completion", -1) >= 97 && folder.errors > 0
+                            && data.optLong("needDeletes", -1) == 0) {
+                        guardianBusy = true;
+                        new com.nutomic.syncthingandroid.http.GetRequest(this, api.getUrl(),
+                            "/rest/folder/errors", api.getApiKey(),
+                            com.google.common.collect.ImmutableMap.of("folder", "Backup", "page", "1", "perpage", "10000"),
+                            response -> {
+                                guardianBusy = false;
+                                try {
+                                    org.json.JSONArray errors = new org.json.JSONObject(response).getJSONArray("errors");
+                                    boolean protectedOnly = errors.length() > 0 && errors.length() == folder.errors;
+                                    for (int i = 0; i < errors.length(); i++) {
+                                        org.json.JSONObject item = errors.getJSONObject(i);
+                                        String path = item.optString("path");
+                                        String reason = item.optString("error").toLowerCase(java.util.Locale.ROOT);
+                                        protectedOnly &= (path.equals("Android/data") || path.startsWith("Android/data/")
+                                            || path.equals("Android/obb") || path.startsWith("Android/obb/")
+                                            || path.equals(".android_secure") || path.startsWith(".android_secure/"))
+                                            && (reason.contains("permission denied") || reason.contains("operation not permitted"));
+                                    }
+                                    boolean noPending = need == 0 && data.optLong("needItems", -1) == 0;
+                                    guardianStatus.setText(protectedOnly && noPending
+                                        ? "Backup complete (Android-protected files skipped)"
+                                        : "Backup needs attention");
+                                } catch (Exception e) {
+                                    guardianStatus.setText("Backup needs attention");
+                                }
+                            }, error -> {
+                                guardianBusy = false;
+                                guardianStatus.setText("Backup needs attention");
+                            });
                     } else {
-                        guardianStatus.setText("Synchronizing");
+                        guardianStatus.setText(folder.errors > 0 ? "Backup needs attention" : "Synchronizing");
                     }
                 } catch (Exception e) {
                     guardianStatus.setText("Backup status unavailable");
