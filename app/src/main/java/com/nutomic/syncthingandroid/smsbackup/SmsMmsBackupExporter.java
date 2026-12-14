@@ -23,6 +23,7 @@ import org.xmlpull.v1.XmlSerializer;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.io.BufferedOutputStream;
 import java.util.HashMap;
 import java.util.ArrayList;
@@ -182,17 +183,19 @@ public final class SmsMmsBackupExporter {
                 serializer.endDocument();
                 serializer.flush();
                 out.closeEntry();
+                exportAttachments(context, resolver, out);
             }
             notifyProgress(context, "Saving backup archive", 95, false);
             android.system.Os.rename(stagedZip.getAbsolutePath(), zip.getAbsolutePath());
         } catch (Exception e) {
             Log.e(TAG, "Message backup failed", e);
-            return Result.failure("Message backup failed: " + e.getClass().getSimpleName());
+            return Result.failure("Message backup failed: " + e.getClass().getSimpleName() + ": " + e.getMessage());
         } finally {
             stagedZip.delete();
         }
 
         Log.i(TAG, "export: wrote " + smsCount + " SMS and " + mmsCount + " MMS to " + zip.getAbsolutePath());
+        if (mmsCount == 0) return new Result(true, false, smsCount, 0, "Backed up " + smsCount + " SMS; no MMS exposed by Android");
         return Result.success(smsCount, mmsCount);
     }
 
@@ -263,12 +266,12 @@ public final class SmsMmsBackupExporter {
                 writeAttr(serializer, "subject", getString(cursor, idxSubject));
 
                 serializer.startTag(null, "addrs");
-                if (addresses == null) writeMmsAddresses(resolver, serializer, id);
+                if (addresses == null || !addresses.containsKey(id)) writeMmsAddresses(resolver, serializer, id);
                 else writeRows(serializer, "addr", new String[]{"type", "address"}, addresses.get(id));
                 serializer.endTag(null, "addrs");
 
                 serializer.startTag(null, "parts");
-                if (parts == null) writeMmsParts(resolver, serializer, id);
+                if (parts == null || !parts.containsKey(id)) writeMmsParts(resolver, serializer, id);
                 else writeRows(serializer, "part", new String[]{"ct", "name", "text"}, parts.get(id));
                 serializer.endTag(null, "parts");
 
@@ -360,6 +363,35 @@ public final class SmsMmsBackupExporter {
                 serializer.endTag(null, "part");
             }
         }
+    }
+
+    private static void exportAttachments(Context context, ContentResolver resolver, ZipOutputStream out) throws IOException {
+        notifyProgress(context, "Exporting MMS attachments", 80, false);
+        int count = 0;
+        byte[] buffer = new byte[65536];
+        try (Cursor cursor = resolver.query(Uri.parse("content://mms/part"),
+                new String[]{"_id", "mid", "ct", "_data"}, null, null, null)) {
+            if (cursor == null) throw new IOException("MMS attachment provider unavailable");
+            while (cursor.moveToNext()) {
+                String id = cursor.getString(0);
+                String mid = cursor.getString(1);
+                String type = cursor.getString(2);
+                if (cursor.isNull(3) || "text/plain".equals(type) || "application/smil".equals(type)) continue;
+                if (id == null || mid == null || !id.matches("[0-9]+") || !mid.matches("[0-9]+")) continue;
+                String ext = android.webkit.MimeTypeMap.getSingleton().getExtensionFromMimeType(type);
+                if (ext == null || !ext.matches("[a-zA-Z0-9]+")) ext = "bin";
+                try (InputStream in = resolver.openInputStream(Uri.parse("content://mms/part/" + id))) {
+                    if (in == null) throw new IOException("MMS attachment unavailable");
+                    out.putNextEntry(new ZipEntry("attachments/" + mid + "/" + id + "." + ext));
+                    int n;
+                    while ((n = in.read(buffer)) != -1) out.write(buffer, 0, n);
+                    out.closeEntry();
+                }
+                count++;
+                if (count % 25 == 0) notifyProgress(context, "Exported " + count + " MMS attachments", 85, false);
+            }
+        }
+        notifyProgress(context, "Exported " + count + " MMS attachments", 90, false);
     }
 
     private static void writeAttr(XmlSerializer serializer, String name, String value) throws IOException {
