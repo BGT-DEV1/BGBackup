@@ -28,6 +28,7 @@ public final class SmsBackupScheduler {
         JobInfo.Builder builder = new JobInfo.Builder(SmsBackupConstants.JOB_ID, serviceComponent)
                 .setPeriodic(SmsBackupConstants.JOB_CHECK_INTERVAL_MILLIS)
                 .setPersisted(true);
+        if (android.os.Build.VERSION.SDK_INT >= 26) builder.setRequiresBatteryNotLow(true);
 
         JobScheduler jobScheduler = (JobScheduler) context.getSystemService(Context.JOB_SCHEDULER_SERVICE);
         if (jobScheduler == null) {

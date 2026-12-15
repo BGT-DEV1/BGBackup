@@ -124,7 +124,7 @@ public final class SmsMmsBackupExporter {
      */
     public static synchronized Result rotateIfNeeded(Context context) {
         long last = context.getSharedPreferences("bg_incremental", Context.MODE_PRIVATE).getLong("last", 0);
-        if (last > 0) {
+        if (last > 0 && !context.getSharedPreferences("bg_incremental", Context.MODE_PRIVATE).getBoolean("running", false)) {
             long ageMillis = System.currentTimeMillis() - last;
             if (ageMillis >= 0 && ageMillis < SmsBackupConstants.MAX_BACKUP_AGE_MILLIS) {
                 return Result.skipped();
@@ -156,6 +156,7 @@ public final class SmsMmsBackupExporter {
     public static String verificationStatus(Context context) {
         android.content.SharedPreferences p = context.getSharedPreferences("bg_incremental", Context.MODE_PRIVATE);
         if (running) return "Message backup running";
+        if (!hasReadSmsPermission(context)) return "SMS permission missing";
         if (p.getBoolean("running", false)) return "Message backup interrupted; will resume";
         if (p.getString("error", null) != null) return "Message backup failed: " + p.getString("error", "");
         if (p.getLong("firstVerified", 0) == 0) return "First message backup not verified";
@@ -167,9 +168,11 @@ public final class SmsMmsBackupExporter {
         android.content.SharedPreferences prefs = context.getSharedPreferences("bg_incremental", Context.MODE_PRIVATE);
         File root = new File(getBackupFolder(), "Messages");
         running = true;
-        try {
+        try (BackupIndex index = new BackupIndex(context)) {
             if (!prefs.edit().putBoolean("running", true).remove("error").commit()) throw new IOException("Cannot persist checkpoint");
             if (!root.isDirectory() && !root.mkdirs()) throw new IOException("Cannot create message folder");
+            BackupHealth.cleanStages(root);
+            BackupHealth.checkResources(context);
             ContentResolver resolver = context.getContentResolver();
             java.text.SimpleDateFormat month = new java.text.SimpleDateFormat("yyyy-MM", java.util.Locale.US);
             month.setTimeZone(java.util.TimeZone.getTimeZone("UTC"));
@@ -194,7 +197,7 @@ public final class SmsMmsBackupExporter {
                             digest.update(bytes);
                         }
                         String sig = hex(digest.digest());
-                        if (sig.equals(prefs.getString("record:" + key, ""))) continue;
+                        if (index.matches(key, sig)) continue;
                         signatures.put(key, sig);
                         String group = thread + "/" + period;
                         if (!groups.containsKey(group)) groups.put(group, new ArrayList<>());
@@ -216,7 +219,8 @@ public final class SmsMmsBackupExporter {
                     File stage = new File(dir, ".syncthing." + token + ".zip.tmp");
                     File zip = new File(dir, "increment-" + System.currentTimeMillis() + "-" + token + ".zip");
                     try {
-                        if (dir.getUsableSpace() < RESERVE) throw new IOException("Less than 5 GB free");
+                        BackupHealth.checkResources(context);
+                    if (dir.getUsableSpace() < RESERVE) throw new IOException("Less than 5 GB free");
                         int sc, mc;
                         try (ZipOutputStream out = new ZipOutputStream(new BufferedOutputStream(new FileOutputStream(stage),65536))) {
                             out.setLevel(Deflater.BEST_SPEED);
@@ -240,19 +244,20 @@ public final class SmsMmsBackupExporter {
                             }
                             android.system.Os.rename(manifestStage.getAbsolutePath(),zip.getAbsolutePath()+".sha256");
                         } finally { manifestStage.delete(); }
-                        android.content.SharedPreferences.Editor checkpoint = prefs.edit();
-                        for (String id : batch) checkpoint.putString("record:"+id,signatures.get(id));
-                        if (!checkpoint.commit()) throw new IOException("Cannot persist verified checkpoint");
+                        index.checkpoint(batch, signatures, zip);
                         smsCount+=sc; mmsCount+=mc;
                     } finally { stage.delete(); }
                 }
                 notifyProgress(context,"Verified conversation groups: "+(++done)+" / "+groups.size(),10+85*done/Math.max(1,groups.size()),false);
             }
+            BackupHealth.exportContacts(context);
             long now=System.currentTimeMillis();
             if (!prefs.edit().putLong("last",now).putLong("firstVerified",prefs.getLong("firstVerified",now)).putBoolean("running",false).commit()) throw new IOException("Cannot save completion");
+            BackupHealth.publish(context);
             return Result.success(smsCount,mmsCount);
         } catch (Exception e) {
             prefs.edit().putBoolean("running",false).putString("error",e.toString()).commit();
+            BackupHealth.publish(context);
             return Result.failure(e.toString());
         } finally { running=false; }
     }

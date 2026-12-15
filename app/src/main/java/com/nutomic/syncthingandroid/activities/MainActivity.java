@@ -257,6 +257,7 @@ public class MainActivity extends SyncthingActivity
                     if (folder.errors == 0 && data.optDouble("completion", -1) >= 100 && need == 0
                         && data.optLong("needItems", -1) == 0 && data.optLong("needDeletes", -1) == 0) {
                         guardianStatus.setText("Backup complete");
+                        com.nutomic.syncthingandroid.smsbackup.BackupHealth.recordFolderSync(this);
                         if (guardianSequence != folder.sequence || !bytes.equals(mPreferences.getString("bg_protected_bytes", ""))) {
                             guardianSequence = folder.sequence;
                             String date = java.text.DateFormat.getDateTimeInstance().format(new Date());

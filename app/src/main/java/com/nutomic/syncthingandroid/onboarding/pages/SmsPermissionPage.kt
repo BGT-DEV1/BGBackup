@@ -18,6 +18,7 @@ fun SmsPermissionPage(
     onGrant: () -> Unit,
     onFinish: () -> Unit,
 ) {
+    val contactsLauncher = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.RequestPermission()) { }
     OnboardingScaffold(
         icon = OnboardingIcon.Vector(Icons.Outlined.Notifications),
         title = "SMS and MMS backup",
@@ -32,8 +33,11 @@ fun SmsPermissionPage(
         onBack = onBack,
         onNext = onFinish,
         action = {
+            androidx.compose.foundation.layout.Column {
             Button(onClick = onGrant) {
                 Text(if (uiState.hasSmsPermission) "Open app settings" else "Grant SMS permission")
+            }
+            Button(onClick = { contactsLauncher.launch(android.Manifest.permission.READ_CONTACTS) }) { Text("Allow contact backup (optional)") }
             }
         },
     )
