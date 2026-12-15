@@ -22,6 +22,24 @@ public final class BackupAlerts {
         e.apply();
         if(changed){NotificationManager nm=(NotificationManager)c.getSystemService(Context.NOTIFICATION_SERVICE);if(nm!=null)nm.cancel(8320+i);}
     }
+    public static synchronized void recordConnectionEvent(Context c, String timestamp){
+        // Replayed events must not reset the clock to the current time.
+        try {
+            long when;
+            if (Build.VERSION.SDK_INT >= 26) when = java.time.Instant.parse(timestamp).toEpochMilli();
+            else {
+                java.text.SimpleDateFormat format = new java.text.SimpleDateFormat("yyyy-MM-dd\u0027T\u0027HH:mm:ss", java.util.Locale.US);
+                // Older Android: normalize RFC3339 offset and discard fractional seconds.
+                String normalized = timestamp.replaceFirst("\\.\\d+", "").replaceFirst("Z$", "+0000").replaceFirst("([+-]\\d{2}):(\\d{2})$", "$1$2");
+                format = new java.text.SimpleDateFormat("yyyy-MM-dd\u0027T\u0027HH:mm:ssZ", java.util.Locale.US);
+                when = format.parse(normalized).getTime();
+            }
+            if (when > prefs(c).getLong("lastServerConnection",0) && when <= System.currentTimeMillis()) {
+                prefs(c).edit().putLong("lastServerConnection",when).apply();
+                check(c);
+            }
+        } catch (Exception ex) { android.util.Log.w("BackupAlerts","Cannot parse connection event timestamp",ex); }
+    }
     public static synchronized void recordConnection(Context c){
         prefs(c).edit().putLong("lastServerConnection",System.currentTimeMillis()).apply();
         check(c);

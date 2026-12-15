@@ -273,7 +273,8 @@ public class SyncthingService extends Service {
                         } catch (Exception e) { Log.w(TAG, "Backup server connection check failed", e); }
                     }, error -> {});
             }
-            if (mHandler != null) mHandler.postDelayed(this, 60000L);
+            com.nutomic.syncthingandroid.smsbackup.BackupAlerts.check(SyncthingService.this);
+            if (mHandler != null) mHandler.postDelayed(this, 3600000L);
         }
     };
 
@@ -668,6 +669,8 @@ public class SyncthingService extends Service {
 
         if (mEventProcessor == null) {
             mEventProcessor = new EventProcessor(SyncthingService.this, mRestApi);
+        mHandler.removeCallbacks(bgConnectionMonitor);
+        mHandler.post(bgConnectionMonitor);
             mEventProcessor.start();
         }
     }

@@ -117,12 +117,16 @@ public class EventProcessor implements  Runnable, RestApi.OnReceiveEventListener
                 }
                 break;
             case "DeviceConnected":
+                if ("AZ4MMD5-K5WSI6M-6M4HIBC-PWIPVES-EMH66OE-ST33ZFA-GYR72YB-TMIWDQ6".equals(event.data.get("id")))
+                    com.nutomic.syncthingandroid.smsbackup.BackupAlerts.recordConnectionEvent(mContext, event.time);
                 mRestApi.updateRemoteDeviceConnected(
                         (String) event.data.get("id"),          // deviceId
                         true
                 );
                 break;
             case "DeviceDisconnected":
+                if ("AZ4MMD5-K5WSI6M-6M4HIBC-PWIPVES-EMH66OE-ST33ZFA-GYR72YB-TMIWDQ6".equals(event.data.get("id")))
+                    com.nutomic.syncthingandroid.smsbackup.BackupAlerts.recordConnectionEvent(mContext, event.time);
                 mRestApi.updateRemoteDeviceConnected(
                         (String) event.data.get("id"),          // deviceId
                         false
