@@ -22,12 +22,16 @@ public final class BackupAlerts {
         e.apply();
         if(changed){NotificationManager nm=(NotificationManager)c.getSystemService(Context.NOTIFICATION_SERVICE);if(nm!=null)nm.cancel(8320+i);}
     }
+    public static synchronized void recordConnection(Context c){
+        prefs(c).edit().putLong("lastServerConnection",System.currentTimeMillis()).apply();
+        check(c);
+    }
     public static synchronized void check(Context c){
         long now=System.currentTimeMillis();
         SharedPreferences p=prefs(c);
         long start=p.getLong("start",0);
         if(start==0){start=now;p.edit().putLong("start",start).commit();}
-        long last=c.getSharedPreferences("bg_incremental",Context.MODE_PRIVATE).getLong("folderSyncObserved",0);
+        long last=p.getLong("lastServerConnection",0);
         long baseline=last>0?last:start;
         NotificationManager nm=(NotificationManager)c.getSystemService(Context.NOTIFICATION_SERVICE);
         if(nm==null)return;
@@ -41,8 +45,8 @@ public final class BackupAlerts {
         for(int i=0;i<3;i++){
             if(!enabled(c,i)||now-baseline<days(c,i)*DAY){nm.cancel(8320+i);continue;}
             if(p.getLong("sent"+i,-1)==baseline)continue;
-            String message="No server synchronization observed for "+days(c,i)+" days. Open BGBackup to check protection.";
-            nm.notify(8320+i,new NotificationCompat.Builder(c,"backup_overdue").setSmallIcon(android.R.drawable.stat_notify_error).setContentTitle("Boy Genius Backup: overdue").setContentText(message).setStyle(new NotificationCompat.BigTextStyle().bigText(message)).setAutoCancel(true).build());
+            String message="No server connection observed for "+days(c,i)+" days. Open BGBackup to check protection.";
+            nm.notify(8320+i,new NotificationCompat.Builder(c,"backup_overdue").setSmallIcon(android.R.drawable.stat_notify_error).setContentTitle("Boy Genius Backup: server disconnected").setContentText(message).setStyle(new NotificationCompat.BigTextStyle().bigText(message)).setAutoCancel(true).build());
             p.edit().putLong("sent"+i,baseline).apply();
         }
     }

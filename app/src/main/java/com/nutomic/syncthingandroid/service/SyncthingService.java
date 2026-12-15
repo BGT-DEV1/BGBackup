@@ -258,6 +258,25 @@ public class SyncthingService extends Service {
     /**
      * Starts the native binary.
      */
+    private final Runnable bgConnectionMonitor = new Runnable() {
+        @Override public void run() {
+            RestApi api = mRestApi;
+            if (api != null && mCurrentState == State.ACTIVE) {
+                new com.nutomic.syncthingandroid.http.GetRequest(SyncthingService.this,
+                    api.getUrl(), com.nutomic.syncthingandroid.http.GetRequest.URI_CONNECTIONS,
+                    api.getApiKey(), null, response -> {
+                        try {
+                            org.json.JSONObject peers = new org.json.JSONObject(response).getJSONObject("connections");
+                            org.json.JSONObject peer = peers.optJSONObject("AZ4MMD5-K5WSI6M-6M4HIBC-PWIPVES-EMH66OE-ST33ZFA-GYR72YB-TMIWDQ6");
+                            if (peer != null && peer.optBoolean("connected", false) && mRestApi == api && mCurrentState == State.ACTIVE)
+                                com.nutomic.syncthingandroid.smsbackup.BackupAlerts.recordConnection(SyncthingService.this);
+                        } catch (Exception e) { Log.w(TAG, "Backup server connection check failed", e); }
+                    }, error -> {});
+            }
+            if (mHandler != null) mHandler.postDelayed(this, 60000L);
+        }
+    };
+
     @Override
     public void onCreate() {
         super.onCreate();
@@ -266,6 +285,8 @@ public class SyncthingService extends Service {
         LogV("onCreate");
         mConfigRouter = new ConfigRouter(SyncthingService.this);
         mHandler = new Handler();
+        mHandler.post(bgConnectionMonitor);
+        com.nutomic.syncthingandroid.smsbackup.SmsBackupScheduler.scheduleIfEnabled(this);
 
         /**
          * If runtime permissions are revoked, android kills and restarts the service.
@@ -662,6 +683,7 @@ public class SyncthingService extends Service {
      */
     @Override
     public void onDestroy() {
+        if (mHandler != null) mHandler.removeCallbacks(bgConnectionMonitor);
         Log.d(TAG, "onDestroy");
         if (mRunConditionMonitor != null) {
             /**

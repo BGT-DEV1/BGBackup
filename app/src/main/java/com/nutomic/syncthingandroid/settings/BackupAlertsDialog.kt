@@ -23,7 +23,7 @@ fun BackupAlertsDialog(onDismiss: () -> Unit) {
         title = { Text("Backup notifications") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Notify when no successful server folder synchronization has been observed for the selected number of days. Each alert fires once until synchronization resumes.")
+                Text("Notify when the configured backup server has not been connected for the selected number of days. Each alert fires once until the server reconnects.")
                 repeat(3) { i ->
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Switch(checked = enabled[i], onCheckedChange = { enabled[i] = it })
