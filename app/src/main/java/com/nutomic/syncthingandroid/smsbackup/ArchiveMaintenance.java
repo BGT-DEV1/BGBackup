@@ -34,10 +34,10 @@ final class ArchiveMaintenance {
                         if(annual)verifySource(f);
                     }
                     if(month.getName().compareTo(current)<0 && files.length>1)
-                        bundle(context,month,Arrays.asList(files),"monthly");
+                        catalog(context,month,Arrays.asList(files),"monthly");
                     if(year.getName().compareTo(current.substring(0,4))<0)yearly.addAll(Arrays.asList(files));
                 }
-                if(annual && yearly.size()>1)bundle(context,year,yearly,"annual");
+                if(yearly.size()>1)catalog(context,year,yearly,"annual");
             }
         }
         if(annual && !p.edit().putLong("annual",now).commit())throw new IOException("Cannot save annual audit checkpoint");
@@ -52,54 +52,31 @@ final class ArchiveMaintenance {
         }
         if(!expected.equals(SmsMmsBackupExporter.verifyZip(f)))throw new IOException("Archive integrity failure: "+f.getName());
     }
-    private static void bundle(Context c,File dir,List<File> sources,String kind) throws Exception {
+    // Logical consolidation: one small catalog per period, no duplicate payloads.
+    private static void catalog(Context c,File dir,List<File> sources,String kind)throws Exception{
         sources.sort(Comparator.comparing(File::getAbsolutePath));
-        List<File> batch=new ArrayList<>();long size=0;
+        org.json.JSONArray entries=new org.json.JSONArray();
         for(File f:sources){
-            if(f.length()>LIMIT)continue;
-            if(!batch.isEmpty()&&size+f.length()>LIMIT){write(c,dir,batch,kind);batch.clear();size=0;}
-            batch.add(f);size+=f.length();
+            SmsMmsBackupExporter.beat();
+            org.json.JSONObject item=new org.json.JSONObject();
+            item.put("path",dir.toURI().relativize(f.toURI()).getPath());
+            item.put("bytes",f.length());
+            entries.put(item);
         }
-        if(!batch.isEmpty())write(c,dir,batch,kind);
-    }
-    private static void write(Context c,File dir,List<File> batch,String kind) throws Exception {
-        if(batch.size()<2)return;
-        java.security.MessageDigest digest=java.security.MessageDigest.getInstance("SHA-256");
-        long size=0;
-        for(File f:batch){digest.update((f.getAbsolutePath()+":"+f.length()+":"+f.lastModified()+"\n").getBytes("UTF-8"));size+=f.length();}
-        StringBuilder key=new StringBuilder();for(byte b:digest.digest())key.append(String.format(Locale.US,"%02x",b&255));
-        File target=new File(dir,kind+"-"+key+".zip");
-        if(target.isFile()){verifyBundle(c,target,batch);return;}
-        if(dir.getUsableSpace()-size<RESERVE)return;
-        File stage=new File(dir,".syncthing."+key+".tmp");
-        try{
-            try(FileOutputStream raw=new FileOutputStream(stage);ZipOutputStream zip=new ZipOutputStream(new BufferedOutputStream(raw))){
-                zip.setLevel(Deflater.NO_COMPRESSION);
-                byte[] buffer=new byte[65536];
-                for(File f:batch){
-                    verifySource(f);
-                    zip.putNextEntry(new ZipEntry(f.getParentFile().getName()+"/"+f.getName()));
-                    try(InputStream in=new FileInputStream(f)){int n;while((n=in.read(buffer))!=-1){SmsMmsBackupExporter.beat();BackupHealth.checkResources(c);if(dir.getUsableSpace()<RESERVE)throw new IOException("Storage reserve reached");zip.write(buffer,0,n);}}
-                    zip.closeEntry();
-                }
-                zip.finish();zip.flush();raw.getFD().sync();
+        org.json.JSONObject doc=new org.json.JSONObject();
+        doc.put("schema",1);doc.put("archives",entries);
+        byte[] data=doc.toString().getBytes("UTF-8");
+        File target=new File(dir,kind+".json");
+        if(target.isFile()&&target.length()==data.length){
+            try(InputStream in=new FileInputStream(target)){
+                boolean same=true;for(byte value:data){if(in.read()!=(value&255)){same=false;break;}}
+                if(same&&in.read()==-1)return;
             }
-            verifyBundle(c,stage,batch);
+        }
+        File stage=new File(dir,".syncthing."+kind+".tmp");
+        try{
+            try(FileOutputStream out=new FileOutputStream(stage)){out.write(data);out.getFD().sync();}
             android.system.Os.rename(stage.getPath(),target.getPath());
         }finally{stage.delete();}
-    }
-    private static void verifyBundle(Context c,File file,List<File> sources)throws Exception{
-        byte[] a=new byte[65536],b=new byte[65536];
-        try(ZipFile zip=new ZipFile(file)){
-            if(zip.size()!=sources.size())throw new IOException("Consolidation count mismatch");
-            for(File f:sources){
-                ZipEntry entry=zip.getEntry(f.getParentFile().getName()+"/"+f.getName());
-                if(entry==null||entry.getSize()!=f.length())throw new IOException("Consolidation entry missing");
-                try(InputStream original=new BufferedInputStream(new FileInputStream(f));InputStream copy=new BufferedInputStream(zip.getInputStream(entry))){
-                    int x;while((x=original.read(a))!=-1){SmsMmsBackupExporter.beat();BackupHealth.checkResources(c);int offset=0;while(offset<x){int n=copy.read(b,offset,x-offset);if(n<0)throw new IOException("Truncated consolidation");offset+=n;}for(int i=0;i<x;i++)if(a[i]!=b[i])throw new IOException("Consolidation mismatch");}
-                    if(copy.read()!=-1)throw new IOException("Consolidation length mismatch");
-                }
-            }
-        }
     }
 }

@@ -177,6 +177,7 @@ public final class SmsMmsBackupExporter {
             if (!prefs.edit().putBoolean("running", true).remove("error").commit()) throw new IOException("Cannot persist checkpoint");
             if (!root.isDirectory() && !root.mkdirs()) throw new IOException("Cannot create message folder");
             BackupHealth.cleanStages(root);
+            BackupHealth.cleanStages(new File(getBackupFolder(),"Attachments"));
             BackupHealth.checkResources(context);
             ContentResolver resolver = context.getContentResolver();
             java.text.SimpleDateFormat month = new java.text.SimpleDateFormat("yyyy-MM", java.util.Locale.US);
@@ -488,14 +489,10 @@ public final class SmsMmsBackupExporter {
                 try (InputStream in = resolver.openInputStream(Uri.parse("content://mms/part/" + id))) {
                     if (in == null) throw new IOException("MMS attachment unavailable");
                     String category = type != null && type.startsWith("image/") ? "Images" : type != null && type.startsWith("video/") ? "Videos" : type != null && type.startsWith("audio/") ? "Audio" : "Other";
-                    out.putNextEntry(new ZipEntry(category + "/" + mid + "_" + id + "." + ext));
-                    int n;
-                    while ((n = in.read(buffer)) != -1) {
-                        beat();
-                        BackupHealth.checkResources(context);
-                        if (dir.getUsableSpace() < RESERVE) throw new IOException("Storage reserve reached");
-                        out.write(buffer, 0, n);
-                    }
+                    String hash = AttachmentStore.store(context, in);
+                    out.putNextEntry(new ZipEntry(category + "/" + mid + "_" + id + "." + ext + ".ref"));
+                    out.write(("sha256:" + hash + "\n").getBytes(java.nio.charset.StandardCharsets.UTF_8));
+
                     out.closeEntry();
                 }
                 count++;
