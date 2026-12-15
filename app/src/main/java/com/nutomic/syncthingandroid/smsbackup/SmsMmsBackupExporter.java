@@ -168,13 +168,14 @@ public final class SmsMmsBackupExporter {
             AttachmentStore.beginRun();
             index.load();
             ContentResolver resolver = context.getContentResolver();
+            MmsParts snapshot = new MmsParts(resolver);
             java.text.SimpleDateFormat month = new java.text.SimpleDateFormat("yyyy-MM", java.util.Locale.US);
             month.setTimeZone(java.util.TimeZone.getTimeZone("UTC"));
             java.util.Map<String, java.util.List<String>> groups = new java.util.TreeMap<>();
             java.util.Map<String, String> signatures = new java.util.HashMap<>();
             for (boolean mms : new boolean[]{false, true}) {
                 String kind = mms ? "m" : "s";
-                String[] columns = mms ? new String[]{"_id","thread_id","date","read","sub","msg_box"} : new String[]{"_id","thread_id","date","read","body","type","address"};
+                String[] columns = mms ? new String[]{"_id","thread_id","date","read","sub","msg_box","date_sent"} : new String[]{"_id","thread_id","date","read","body","type","address","date_sent","status","protocol","service_center","locked"};
                 try (Cursor c = resolver.query(mms ? Telephony.Mms.CONTENT_URI : Telephony.Sms.CONTENT_URI, columns, null, null, "_id ASC")) {
                     if (c == null) throw new IOException("Message provider unavailable");
                     while (c.moveToNext()) {
@@ -191,6 +192,7 @@ public final class SmsMmsBackupExporter {
                             digest.update(java.nio.ByteBuffer.allocate(4).putInt(bytes.length).array());
                             digest.update(bytes);
                         }
+                        if(mms) snapshot.fingerprint(id,digest);
                         String sig = hex(digest.digest());
                         if (index.matches(key, sig)) continue;
                         signatures.put(key, sig);
@@ -223,10 +225,10 @@ public final class SmsMmsBackupExporter {
                             XmlSerializer xml = Xml.newSerializer();
                             xml.setOutput(out,"UTF-8");
                             xml.startDocument("UTF-8",true); xml.startTag(null,"messages");
-                            sc=writeSms(resolver,xml,sms); mc=writeMms(context,resolver,xml,mms);
+                            sc=writeSms(resolver,xml,sms); mc=writeMms(context,resolver,xml,mms,snapshot);
                             xml.endTag(null,"messages"); xml.endDocument(); xml.flush(); out.closeEntry();
                             if (sc != sms.size() || mc != mms.size()) throw new IOException("Message count changed during export; retry");
-                            exportAttachments(context,resolver,out,mms,dir);
+                            exportAttachments(context,resolver,out,mms,snapshot);
                             out.finish(); out.flush(); raw.getFD().sync();
                         }
                         String manifest = verifyZip(stage);
@@ -331,12 +333,10 @@ public final class SmsMmsBackupExporter {
         return count;
     }
 
-    private static int writeMms(Context context, ContentResolver resolver, XmlSerializer serializer, java.util.Set<String> ids) throws IOException {
+    private static int writeMms(Context context, ContentResolver resolver, XmlSerializer serializer, java.util.Set<String> ids, MmsParts snapshot) throws IOException {
         int count = 0;
         if(ids.isEmpty())return 0;
-        Map<String, List<String[]>> parts = null;
-        notifyProgress(context, "Loading MMS addresses", 45, false);
-        Map<String, List<String[]>> addresses = null;
+        Map<String, List<String[]>> addresses = snapshot.addresses;
         Uri uri = Telephony.Mms.CONTENT_URI;
         try (Cursor cursor = resolver.query(uri, new String[]{"_id", "thread_id", "date", "date_sent", "msg_box", "read", "sub"}, selection(ids), null, null)) {
             if (cursor == null) throw new IOException("Message provider returned no cursor");
@@ -367,8 +367,7 @@ public final class SmsMmsBackupExporter {
                 serializer.endTag(null, "addrs");
 
                 serializer.startTag(null, "parts");
-                if (parts == null || !parts.containsKey(id)) writeMmsParts(resolver, serializer, id);
-                else writeRows(serializer, "part", new String[]{"ct", "name", "text"}, parts.get(id));
+                snapshot.writeParts(serializer,id);
                 serializer.endTag(null, "parts");
 
                 serializer.endTag(null, "mms");
@@ -420,9 +419,7 @@ public final class SmsMmsBackupExporter {
         }
         Uri addrUri = Uri.parse("content://mms/" + mmsId + "/addr");
         try (Cursor cursor = resolver.query(addrUri, new String[]{"address", "type"}, null, null, null)) {
-            if (cursor == null) {
-                return;
-            }
+            if (cursor == null) throw new IOException("MMS addresses unavailable");
             int idxAddress = cursor.getColumnIndex("address");
             int idxType = cursor.getColumnIndex("type");
             while (cursor.moveToNext()) {
@@ -461,35 +458,69 @@ public final class SmsMmsBackupExporter {
         }
     }
 
-    private static void exportAttachments(Context context, ContentResolver resolver, ZipOutputStream out, java.util.Set<String> ids, File dir) throws IOException {
-        if(ids.isEmpty())return;
-        String[] columns={"_id","mid","ct","_data"};
-        Cursor rows=null;
-        try { rows=resolver.query(Uri.parse("content://mms/part"),columns,"mid IN ("+android.text.TextUtils.join(",",ids)+")",null,null); }
-        catch(RuntimeException unsupported){Log.w(TAG,"Filtered MMS part query unavailable",unsupported);}
-        if(rows!=null){
-            try(Cursor c=rows){while(c.moveToNext()){String mid=c.getString(1);if(ids.contains(mid))writeAttachment(context,resolver,out,c,mid);}}
-        }else{
-            for(String mid:ids){
-                try(Cursor c=resolver.query(Uri.parse("content://mms/"+mid+"/part"),columns,null,null,null)){
-                    if(c==null)throw new IOException("MMS parts unavailable: "+mid);
-                    while(c.moveToNext())writeAttachment(context,resolver,out,c,mid);
+    // A single provider snapshot per run. OEMs without bulk part access use per-message queries.
+    private static final class MmsParts {
+        final ContentResolver resolver;
+        final Map<String,List<Part>> all=new HashMap<>();
+        final Map<String,List<String[]>> addresses;
+        final boolean bulk;
+        static final String[] COLUMNS={"_id","mid","ct","name","text","_data"};
+        MmsParts(ContentResolver resolver){
+            this.resolver=resolver;
+            boolean ok=false;
+            try(Cursor c=resolver.query(Uri.parse("content://mms/part"),COLUMNS,null,null,"_id ASC")){
+                if(c!=null){
+                    while(c.moveToNext()){beat();String mid=c.getString(1);if(mid!=null)add(mid,new Part(c));}
+                    // Empty bulk results can mean the OEM rejected the global URI.
+                    ok=!all.isEmpty();
                 }
+            }catch(RuntimeException unsupported){all.clear();Log.w(TAG,"Bulk MMS snapshot unavailable",unsupported);}
+            bulk=ok;
+            addresses=loadRows(resolver,"content://mms/addr",new String[]{"msg_id","type","address"});
+        }
+        void add(String mid,Part p){List<Part> list=all.get(mid);if(list==null){list=new ArrayList<>();all.put(mid,list);}list.add(p);}
+        List<Part> get(String mid)throws IOException{
+            List<Part> list=all.get(mid);
+            if(list!=null)return list;
+            // Some providers expose incomplete bulk results; check individual missing conversations.
+            try(Cursor c=resolver.query(Uri.parse("content://mms/"+mid+"/part"),COLUMNS,null,null,"_id ASC")){
+                if(c==null)throw new IOException("MMS parts unavailable: "+mid);
+                list=new ArrayList<>();while(c.moveToNext()){beat();list.add(new Part(c));}
+            }
+            all.put(mid,list);return list;
+        }
+        void fingerprint(String mid,java.security.MessageDigest d)throws IOException{
+            for(Part p:get(mid)){
+                field(d,p.id);field(d,p.type);field(d,p.name);field(d,p.text);field(d,p.hasFile?"1":"0");
+            }
+            if(addresses!=null){List<String[]> rows=addresses.get(mid);if(rows!=null){List<String> sorted=new ArrayList<>();for(String[] row:rows)sorted.add(java.util.Arrays.toString(row));java.util.Collections.sort(sorted);for(String row:sorted)field(d,row);}}
+        }
+        static void field(java.security.MessageDigest d,String s){byte[] b=(s==null?"":s).getBytes(java.nio.charset.StandardCharsets.UTF_8);d.update(java.nio.ByteBuffer.allocate(4).putInt(b.length).array());d.update(b);}
+        void writeParts(XmlSerializer xml,String mid)throws IOException{
+            for(Part p:get(mid)){
+                xml.startTag(null,"part");writeAttr(xml,"id",p.id);writeAttr(xml,"ct",p.type);writeAttr(xml,"name",p.name);
+                if(p.text!=null)writeAttr(xml,"text",p.text);
+                xml.endTag(null,"part");
             }
         }
     }
-    private static void writeAttachment(Context context,ContentResolver resolver,ZipOutputStream out,Cursor c,String mid)throws IOException{
-        beat();
-        String id=c.getString(0),type=c.getString(2);
-        if(c.isNull(3)||"text/plain".equals(type)||"application/smil".equals(type))return;
-        if(id==null||!id.matches("[0-9]+"))throw new IOException("Invalid MMS attachment ID");
-        String ext=type==null?null:android.webkit.MimeTypeMap.getSingleton().getExtensionFromMimeType(type);
-        if(ext==null||!ext.matches("[a-zA-Z0-9]+"))ext="bin";
-        String category=type!=null&&type.startsWith("image/")?"Images":type!=null&&type.startsWith("video/")?"Videos":type!=null&&type.startsWith("audio/")?"Audio":"Other";
-        String hash=AttachmentStore.store(context,resolver,Uri.parse("content://mms/part/"+id));
-        out.putNextEntry(new ZipEntry(category+"/"+mid+"_"+id+"."+ext+".ref"));
-        out.write(("sha256:"+hash+"\n").getBytes(java.nio.charset.StandardCharsets.UTF_8));
-        out.closeEntry();
+    private static final class Part {
+        final String id,type,name,text;
+        final boolean hasFile;
+        Part(Cursor c){id=c.getString(0);type=c.getString(2);name=c.getString(3);text=c.getString(4);hasFile=!c.isNull(5);}
+    }
+    private static void exportAttachments(Context context,ContentResolver resolver,ZipOutputStream out,java.util.Set<String> ids,MmsParts snapshot)throws IOException{
+        for(String mid:ids)for(Part p:snapshot.get(mid)){
+            beat();
+            if(!p.hasFile||"text/plain".equals(p.type))continue;
+            if(p.id==null||!p.id.matches("[0-9]+"))throw new IOException("Invalid MMS attachment ID");
+            String ext=p.type==null?null:android.webkit.MimeTypeMap.getSingleton().getExtensionFromMimeType(p.type);
+            if(ext==null||!ext.matches("[a-zA-Z0-9]+"))ext="bin";
+            String category=p.type!=null&&p.type.startsWith("image/")?"Images":p.type!=null&&p.type.startsWith("video/")?"Videos":p.type!=null&&p.type.startsWith("audio/")?"Audio":"Other";
+            String hash=AttachmentStore.store(context,resolver,Uri.parse("content://mms/part/"+p.id));
+            out.putNextEntry(new ZipEntry(category+"/"+mid+"_"+p.id+"."+ext+".ref"));
+            out.write(("sha256:"+hash+"\n").getBytes(java.nio.charset.StandardCharsets.UTF_8));out.closeEntry();
+        }
     }
 
     private static void writeAttr(XmlSerializer serializer, String name, String value) throws IOException {
