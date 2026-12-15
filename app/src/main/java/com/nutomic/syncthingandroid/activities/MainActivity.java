@@ -128,7 +128,7 @@ public class MainActivity extends SyncthingActivity
         Toast.makeText(this, "Advanced settings", Toast.LENGTH_SHORT).show();
     }
 
-    private TextView guardianStatus, guardianLast, guardianBytes;
+    private TextView guardianStatus, guardianLast, guardianBytes, guardianMessages;
     private Button guardianBackup;
     private boolean guardianBusy;
     private long guardianSequence = -1;
@@ -163,6 +163,7 @@ public class MainActivity extends SyncthingActivity
         int iconSize = (int)(160 * getResources().getDisplayMetrics().density);
         panel.addView(atom, new android.widget.LinearLayout.LayoutParams(iconSize, iconSize));
         guardianStatus = guardianText(panel, "Starting backup service…", 22, ACID);
+        guardianMessages = guardianText(panel, "Message backup not verified", 15, -1);
         guardianText(panel, "LAST BACKUP", 13, 0xffaaaaaa);
         guardianLast = guardianText(panel, "Not yet verified", 18, -1);
         guardianText(panel, "DATA PROTECTED", 13, 0xffaaaaaa);
@@ -174,6 +175,7 @@ public class MainActivity extends SyncthingActivity
         guardianBackup.setEnabled(false);
         panel.addView(guardianBackup, new android.widget.LinearLayout.LayoutParams(-1, -2));
         guardianBackup.setOnClickListener(v -> {
+            if (com.nutomic.syncthingandroid.smsbackup.AppPrefsSmsBackup.isEnabled(this)) com.nutomic.syncthingandroid.smsbackup.SmsBackupScheduler.runNowAndSchedule(this, null);
             RestApi api = getApi();
             if (api != null && api.isConfigLoaded()) {
                 api.rescanAll();
@@ -212,6 +214,7 @@ public class MainActivity extends SyncthingActivity
     }
 
     private void refreshGuardian() {
+        if (guardianMessages != null) guardianMessages.setText(com.nutomic.syncthingandroid.smsbackup.AppPrefsSmsBackup.isEnabled(this) ? com.nutomic.syncthingandroid.smsbackup.SmsMmsBackupExporter.verificationStatus(this) : "Message backup disabled");
         if (guardianStatus == null || guardianBusy) return;
         RestApi api = getApi();
         boolean ready = api != null && api.isConfigLoaded()
