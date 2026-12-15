@@ -22,6 +22,7 @@ public class SmsBackupJobService extends JobService {
     public boolean onStartJob(JobParameters params) {
         Context context = getApplicationContext();
 
+        BackupAlerts.check(context);
         if (!AppPrefsSmsBackup.isEnabled(context)) {
             // Feature got disabled since this job was scheduled; nothing to do.
             return false;

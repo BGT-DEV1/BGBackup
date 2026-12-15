@@ -54,6 +54,7 @@ public final class BackupHealth {
     }
     public static void recordFolderSync(Context c) {
         c.getSharedPreferences("bg_incremental",Context.MODE_PRIVATE).edit().putLong("folderSyncObserved",System.currentTimeMillis()).apply();
+        BackupAlerts.check(c);
     }
     static void publish(Context c) {
         try {

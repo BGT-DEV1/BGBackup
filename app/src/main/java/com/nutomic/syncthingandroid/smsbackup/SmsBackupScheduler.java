@@ -50,7 +50,7 @@ public final class SmsBackupScheduler {
 
     /** Schedules the job only if the feature is currently enabled. Call this on boot/app start. */
     public static void scheduleIfEnabled(Context context) {
-        if (AppPrefsSmsBackup.isEnabled(context) && SmsMmsBackupExporter.hasReadSmsPermission(context)) {
+        if (BackupAlerts.anyEnabled(context) || (AppPrefsSmsBackup.isEnabled(context) && SmsMmsBackupExporter.hasReadSmsPermission(context))) {
             schedule(context);
         }
     }

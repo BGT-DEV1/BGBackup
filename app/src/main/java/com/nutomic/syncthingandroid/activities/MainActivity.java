@@ -507,6 +507,8 @@ public class MainActivity extends SyncthingActivity
         // Register OnBackPressedCallback
         getOnBackPressedDispatcher().addCallback(this, mBackPressedCallback);
         showGuardian();
+        com.nutomic.syncthingandroid.smsbackup.BackupAlerts.check(this);
+        com.nutomic.syncthingandroid.smsbackup.SmsBackupScheduler.scheduleIfEnabled(this);
 
     }
     

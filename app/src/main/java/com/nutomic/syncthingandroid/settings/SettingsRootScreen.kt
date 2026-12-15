@@ -4,6 +4,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.res.stringResource
 import androidx.navigation3.runtime.EntryProviderScope
@@ -27,9 +28,14 @@ fun SettingsRootScreen() {
         derivedStateOf { stService != null && stService.currentState == SyncthingService.State.ACTIVE }
     }
 
+    var showAlerts by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+    if (showAlerts) BackupAlertsDialog { showAlerts = false }
     SettingsScaffold(
         title = stringResource(R.string.settings_title),
     ) {
+        item {
+            Preference(title = { Text("Backup notifications") }, summary = { Text("Configure up to three overdue backup alerts") }, onClick = { showAlerts = true })
+        }
         item {
             Preference(
                 title = { Text(stringResource(R.string.run_conditions_title)) },
