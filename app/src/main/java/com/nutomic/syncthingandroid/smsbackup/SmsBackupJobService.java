@@ -23,6 +23,10 @@ public class SmsBackupJobService extends JobService {
         Context context = getApplicationContext();
 
         BackupAlerts.check(context);
+        if (SmsMmsBackupExporter.isStalled()) {
+            SmsMmsBackupExporter.notifyProgress(context,"Backup stalled; waiting for recovery",0,true);
+            return false;
+        }
         if (!AppPrefsSmsBackup.isEnabled(context)) {
             // Feature got disabled since this job was scheduled; nothing to do.
             return false;

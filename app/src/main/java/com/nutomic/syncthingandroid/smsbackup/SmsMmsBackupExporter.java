@@ -124,7 +124,7 @@ public final class SmsMmsBackupExporter {
      */
     public static synchronized Result rotateIfNeeded(Context context) {
         long last = context.getSharedPreferences("bg_incremental", Context.MODE_PRIVATE).getLong("last", 0);
-        if (last > 0 && !context.getSharedPreferences("bg_incremental", Context.MODE_PRIVATE).getBoolean("running", false)) {
+        if (last > 0 && !context.getSharedPreferences("bg_incremental", Context.MODE_PRIVATE).getBoolean("running", false) && !context.getSharedPreferences("bg_incremental", Context.MODE_PRIVATE).contains("error")) {
             long ageMillis = System.currentTimeMillis() - last;
             if (ageMillis >= 0 && ageMillis < SmsBackupConstants.MAX_BACKUP_AGE_MILLIS) {
                 return Result.skipped();
@@ -153,8 +153,12 @@ public final class SmsMmsBackupExporter {
     private static final long YEAR = 365L * 24 * 60 * 60 * 1000;
 
     private static volatile boolean running;
+    private static volatile long heartbeat;
+    static void beat() { heartbeat = android.os.SystemClock.elapsedRealtime(); }
+    public static boolean isStalled() { return running && android.os.SystemClock.elapsedRealtime()-heartbeat > 30*60*1000L; }
     public static String verificationStatus(Context context) {
         android.content.SharedPreferences p = context.getSharedPreferences("bg_incremental", Context.MODE_PRIVATE);
+        if (isStalled()) return "Message backup stalled; waiting for worker recovery";
         if (running) return "Message backup running";
         if (!hasReadSmsPermission(context)) return "SMS permission missing";
         if (p.getBoolean("running", false)) return "Message backup interrupted; will resume";
@@ -167,6 +171,7 @@ public final class SmsMmsBackupExporter {
         if (!hasReadSmsPermission(context)) return Result.failure("READ_SMS permission not granted");
         android.content.SharedPreferences prefs = context.getSharedPreferences("bg_incremental", Context.MODE_PRIVATE);
         File root = new File(getBackupFolder(), "Messages");
+        beat();
         running = true;
         try (BackupIndex index = new BackupIndex(context)) {
             if (!prefs.edit().putBoolean("running", true).remove("error").commit()) throw new IOException("Cannot persist checkpoint");
@@ -184,6 +189,7 @@ public final class SmsMmsBackupExporter {
                 try (Cursor c = resolver.query(mms ? Telephony.Mms.CONTENT_URI : Telephony.Sms.CONTENT_URI, columns, null, null, "_id ASC")) {
                     if (c == null) throw new IOException("Message provider unavailable");
                     while (c.moveToNext()) {
+                        beat();
                         if (Thread.currentThread().isInterrupted()) throw new IOException("Interrupted");
                         String id = c.getString(0), thread = c.getString(1);
                         if (id == null || thread == null || !id.matches("[0-9]+") || !thread.matches("[0-9]+")) throw new IOException("Invalid message ID");
@@ -251,6 +257,7 @@ public final class SmsMmsBackupExporter {
                 notifyProgress(context,"Verified conversation groups: "+(++done)+" / "+groups.size(),10+85*done/Math.max(1,groups.size()),false);
             }
             BackupHealth.exportContacts(context);
+            ArchiveMaintenance.run(context, root);
             long now=System.currentTimeMillis();
             if (!prefs.edit().putLong("last",now).putLong("firstVerified",prefs.getLong("firstVerified",now)).putBoolean("running",false).commit()) throw new IOException("Cannot save completion");
             BackupHealth.publish(context);
@@ -268,7 +275,7 @@ public final class SmsMmsBackupExporter {
         return result.toString();
     }
 
-    private static String verifyZip(File file) throws Exception {
+    static String verifyZip(File file) throws Exception {
         StringBuilder manifest=new StringBuilder();
         byte[] buffer=new byte[65536];
         try(java.util.zip.ZipFile zip=new java.util.zip.ZipFile(file)) {
@@ -280,7 +287,7 @@ public final class SmsMmsBackupExporter {
                 java.security.MessageDigest digest=java.security.MessageDigest.getInstance("SHA-256");
                 long size=0;
                 try(InputStream in=zip.getInputStream(entry)) {
-                    int n; while((n=in.read(buffer))!=-1) { crc.update(buffer,0,n); digest.update(buffer,0,n); size+=n; }
+                    int n; while((n=in.read(buffer))!=-1) { beat(); if(Thread.currentThread().isInterrupted()) throw new IOException("Interrupted"); crc.update(buffer,0,n); digest.update(buffer,0,n); size+=n; }
                 }
                 if(size!=entry.getSize() || crc.getValue()!=entry.getCrc()) throw new IOException("Corrupt entry "+entry.getName());
                 manifest.append(hex(digest.digest())).append("  ").append(entry.getName()).append('\n');
@@ -311,6 +318,7 @@ public final class SmsMmsBackupExporter {
             int idxThreadId = cursor.getColumnIndex(Telephony.Sms.THREAD_ID);
 
             while (cursor.moveToNext()) {
+                beat();
                 serializer.startTag(null, "sms");
                 writeAttr(serializer, "id", cursor.getString(cursor.getColumnIndexOrThrow("_id")));
                 writeAttr(serializer, "address", getString(cursor, idxAddress));
@@ -483,6 +491,8 @@ public final class SmsMmsBackupExporter {
                     out.putNextEntry(new ZipEntry(category + "/" + mid + "_" + id + "." + ext));
                     int n;
                     while ((n = in.read(buffer)) != -1) {
+                        beat();
+                        BackupHealth.checkResources(context);
                         if (dir.getUsableSpace() < RESERVE) throw new IOException("Storage reserve reached");
                         out.write(buffer, 0, n);
                     }

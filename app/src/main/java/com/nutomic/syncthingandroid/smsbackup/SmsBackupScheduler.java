@@ -20,6 +20,7 @@ public final class SmsBackupScheduler {
     private static final String TAG = "SmsBackupScheduler";
 
     private static final ExecutorService WORKER = Executors.newSingleThreadExecutor();
+    private static final java.util.concurrent.atomic.AtomicBoolean QUEUED = new java.util.concurrent.atomic.AtomicBoolean();
     private SmsBackupScheduler() { }
 
     /** (Re)schedules the periodic rotation check. Safe to call repeatedly. */
@@ -62,6 +63,10 @@ public final class SmsBackupScheduler {
     public static void runNowAndSchedule(Context context, Runnable onDone) {
         Context appContext = context.getApplicationContext();
         Log.i(TAG, "Manual SMS backup requested");
+        if (!QUEUED.compareAndSet(false,true)) {
+            if (onDone != null) new Handler(Looper.getMainLooper()).post(onDone);
+            return;
+        }
         WORKER.execute(() -> {
             SmsMmsBackupExporter.Result result;
             try {
@@ -78,6 +83,7 @@ public final class SmsBackupScheduler {
                 } catch (RuntimeException e) {
                     Log.e(TAG, "Backup completion failed", e);
                 } finally {
+                    QUEUED.set(false);
                     if (onDone != null) onDone.run();
                 }
             });
