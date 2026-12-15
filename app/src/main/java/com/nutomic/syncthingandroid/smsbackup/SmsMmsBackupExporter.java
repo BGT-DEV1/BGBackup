@@ -33,21 +33,7 @@ import java.util.zip.ZipOutputStream;
 import java.util.zip.ZipEntry;
 import java.util.zip.Deflater;
 
-/**
- * Exports SMS and MMS messages on the device to a single zip file that another app
- * (the "backup app") can pick up and sync elsewhere.
- *
- * The zip lives at /storage/emulated/0/.BGBackup/sms_mms_backup.zip (see
- * {@link SmsBackupConstants}) and contains one XML file listing every SMS and MMS
- * message currently on the device. The zip is rotated after two days, with atomic replacement of the old archive. Call {@link #rotateIfNeeded} from a periodic
- * job so this happens automatically; call {@link #export} directly to force a
- * rebuild regardless of age (e.g. right after the user enables the feature).
- *
- * Note: MMS attachments (images, audio, etc.) are not embedded in the export, only
- * their metadata and any plain-text parts. Reading full MMS binary parts reliably
- * requires the app to be the user's default SMS app, which this feature does not
- * require.
- */
+/** Incremental SMS/MMS archives with shared content-addressed attachments. */
 public final class SmsMmsBackupExporter {
 
     private static final String TAG = "SmsMmsBackupExporter";
@@ -179,6 +165,8 @@ public final class SmsMmsBackupExporter {
             BackupHealth.cleanStages(root);
             BackupHealth.cleanStages(new File(getBackupFolder(),"Attachments"));
             BackupHealth.checkResources(context);
+            AttachmentStore.beginRun();
+            index.load();
             ContentResolver resolver = context.getContentResolver();
             java.text.SimpleDateFormat month = new java.text.SimpleDateFormat("yyyy-MM", java.util.Locale.US);
             month.setTimeZone(java.util.TimeZone.getTimeZone("UTC"));
@@ -218,8 +206,8 @@ public final class SmsMmsBackupExporter {
                 File dir = new File(root, "Thread " + path[0] + "/" + path[1].substring(0,4) + "/" + path[1]);
                 if (!dir.isDirectory() && !dir.mkdirs()) throw new IOException("Cannot create conversation folder");
                 List<String> records = group.getValue();
-                for (int offset=0; offset<records.size(); offset+=100) {
-                    List<String> batch = records.subList(offset, Math.min(offset+100,records.size()));
+                for (int offset=0; offset<records.size(); offset+=500) {
+                    List<String> batch = records.subList(offset, Math.min(offset+500,records.size()));
                     java.util.Set<String> sms = new java.util.HashSet<>(), mms = new java.util.HashSet<>();
                     for (String id : batch) (id.startsWith("s") ? sms : mms).add(id.substring(1));
                     String token = java.util.UUID.randomUUID().toString();
@@ -229,7 +217,7 @@ public final class SmsMmsBackupExporter {
                         BackupHealth.checkResources(context);
                     if (dir.getUsableSpace() < RESERVE) throw new IOException("Less than 5 GB free");
                         int sc, mc;
-                        try (ZipOutputStream out = new ZipOutputStream(new BufferedOutputStream(new FileOutputStream(stage),65536))) {
+                        try (FileOutputStream raw = new FileOutputStream(stage); ZipOutputStream out = new ZipOutputStream(new BufferedOutputStream(raw,65536))) {
                             out.setLevel(Deflater.BEST_SPEED);
                             out.putNextEntry(new ZipEntry("messages.xml"));
                             XmlSerializer xml = Xml.newSerializer();
@@ -239,6 +227,7 @@ public final class SmsMmsBackupExporter {
                             xml.endTag(null,"messages"); xml.endDocument(); xml.flush(); out.closeEntry();
                             if (sc != sms.size() || mc != mms.size()) throw new IOException("Message count changed during export; retry");
                             exportAttachments(context,resolver,out,mms,dir);
+                            out.finish(); out.flush(); raw.getFD().sync();
                         }
                         String manifest = verifyZip(stage);
                         // Publish only after reading every entry and checking its CRC.
@@ -258,7 +247,7 @@ public final class SmsMmsBackupExporter {
                 notifyProgress(context,"Verified conversation groups: "+(++done)+" / "+groups.size(),10+85*done/Math.max(1,groups.size()),false);
             }
             BackupHealth.exportContacts(context);
-            ArchiveMaintenance.run(context, root);
+            ArchiveMaintenance.run(context, root, index);
             long now=System.currentTimeMillis();
             if (!prefs.edit().putLong("last",now).putLong("firstVerified",prefs.getLong("firstVerified",now)).putBoolean("running",false).commit()) throw new IOException("Cannot save completion");
             BackupHealth.publish(context);
@@ -270,10 +259,11 @@ public final class SmsMmsBackupExporter {
         } finally { running=false; }
     }
 
-    private static String hex(byte[] bytes) {
-        StringBuilder result=new StringBuilder();
-        for(byte b:bytes) result.append(String.format(java.util.Locale.US,"%02x",b & 255));
-        return result.toString();
+    static String hex(byte[] bytes) {
+        char[] result=new char[bytes.length*2];
+        String digits="0123456789abcdef";
+        for(int n=0;n<bytes.length;n++){int v=bytes[n]&255;result[n*2]=digits.charAt(v>>>4);result[n*2+1]=digits.charAt(v&15);}
+        return new String(result);
     }
 
     static String verifyZip(File file) throws Exception {
@@ -303,6 +293,7 @@ public final class SmsMmsBackupExporter {
 
     private static int writeSms(ContentResolver resolver, XmlSerializer serializer, java.util.Set<String> ids) throws IOException {
         int count = 0;
+        if(ids.isEmpty())return 0;
         Uri uri = Telephony.Sms.CONTENT_URI;
         try (Cursor cursor = resolver.query(uri, new String[]{"_id","address","date","date_sent","type","body","read","status","protocol","service_center","locked","thread_id"}, selection(ids), null, null)) {
             if (cursor == null) throw new IOException("Message provider returned no cursor");
@@ -342,6 +333,7 @@ public final class SmsMmsBackupExporter {
 
     private static int writeMms(Context context, ContentResolver resolver, XmlSerializer serializer, java.util.Set<String> ids) throws IOException {
         int count = 0;
+        if(ids.isEmpty())return 0;
         Map<String, List<String[]>> parts = null;
         notifyProgress(context, "Loading MMS addresses", 45, false);
         Map<String, List<String[]>> addresses = null;
@@ -470,36 +462,34 @@ public final class SmsMmsBackupExporter {
     }
 
     private static void exportAttachments(Context context, ContentResolver resolver, ZipOutputStream out, java.util.Set<String> ids, File dir) throws IOException {
-        notifyProgress(context, "Exporting MMS attachments", 80, false);
-        int count = 0;
-        byte[] buffer = new byte[65536];
-        if (ids.isEmpty()) return;
-        try (Cursor cursor = resolver.query(Uri.parse("content://mms/part"),
-                new String[]{"_id", "mid", "ct", "_data"}, null, null, null)) {
-            if (cursor == null) throw new IOException("MMS attachment provider unavailable");
-            while (cursor.moveToNext()) {
-                String id = cursor.getString(0);
-                String mid = cursor.getString(1);
-                if (!ids.contains(mid)) continue;
-                String type = cursor.getString(2);
-                if (cursor.isNull(3) || "text/plain".equals(type) || "application/smil".equals(type)) continue;
-                if (id == null || mid == null || !id.matches("[0-9]+") || !mid.matches("[0-9]+")) continue;
-                String ext = android.webkit.MimeTypeMap.getSingleton().getExtensionFromMimeType(type);
-                if (ext == null || !ext.matches("[a-zA-Z0-9]+")) ext = "bin";
-                try (InputStream in = resolver.openInputStream(Uri.parse("content://mms/part/" + id))) {
-                    if (in == null) throw new IOException("MMS attachment unavailable");
-                    String category = type != null && type.startsWith("image/") ? "Images" : type != null && type.startsWith("video/") ? "Videos" : type != null && type.startsWith("audio/") ? "Audio" : "Other";
-                    String hash = AttachmentStore.store(context, in);
-                    out.putNextEntry(new ZipEntry(category + "/" + mid + "_" + id + "." + ext + ".ref"));
-                    out.write(("sha256:" + hash + "\n").getBytes(java.nio.charset.StandardCharsets.UTF_8));
-
-                    out.closeEntry();
+        if(ids.isEmpty())return;
+        String[] columns={"_id","mid","ct","_data"};
+        Cursor rows=null;
+        try { rows=resolver.query(Uri.parse("content://mms/part"),columns,"mid IN ("+android.text.TextUtils.join(",",ids)+")",null,null); }
+        catch(RuntimeException unsupported){Log.w(TAG,"Filtered MMS part query unavailable",unsupported);}
+        if(rows!=null){
+            try(Cursor c=rows){while(c.moveToNext()){String mid=c.getString(1);if(ids.contains(mid))writeAttachment(context,resolver,out,c,mid);}}
+        }else{
+            for(String mid:ids){
+                try(Cursor c=resolver.query(Uri.parse("content://mms/"+mid+"/part"),columns,null,null,null)){
+                    if(c==null)throw new IOException("MMS parts unavailable: "+mid);
+                    while(c.moveToNext())writeAttachment(context,resolver,out,c,mid);
                 }
-                count++;
-                if (count % 25 == 0) notifyProgress(context, "Exported " + count + " MMS attachments", 85, false);
             }
         }
-        notifyProgress(context, "Exported " + count + " MMS attachments", 90, false);
+    }
+    private static void writeAttachment(Context context,ContentResolver resolver,ZipOutputStream out,Cursor c,String mid)throws IOException{
+        beat();
+        String id=c.getString(0),type=c.getString(2);
+        if(c.isNull(3)||"text/plain".equals(type)||"application/smil".equals(type))return;
+        if(id==null||!id.matches("[0-9]+"))throw new IOException("Invalid MMS attachment ID");
+        String ext=type==null?null:android.webkit.MimeTypeMap.getSingleton().getExtensionFromMimeType(type);
+        if(ext==null||!ext.matches("[a-zA-Z0-9]+"))ext="bin";
+        String category=type!=null&&type.startsWith("image/")?"Images":type!=null&&type.startsWith("video/")?"Videos":type!=null&&type.startsWith("audio/")?"Audio":"Other";
+        String hash=AttachmentStore.store(context,resolver,Uri.parse("content://mms/part/"+id));
+        out.putNextEntry(new ZipEntry(category+"/"+mid+"_"+id+"."+ext+".ref"));
+        out.write(("sha256:"+hash+"\n").getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        out.closeEntry();
     }
 
     private static void writeAttr(XmlSerializer serializer, String name, String value) throws IOException {
